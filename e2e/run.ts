@@ -179,7 +179,8 @@ try {
   const port = await freePort()
   let radarrPort = await freePort()
   while (radarrPort === port) radarrPort = await freePort()
-  const origin = `http://127.0.0.1:${port}`
+  // localhost, not 127.0.0.1, for the passkey test (see e2e/serve.ts).
+  const origin = `http://localhost:${port}`
   const filters = process.argv.slice(2)
   const env = {
     ...process.env,
