@@ -22,7 +22,11 @@ bun run dev
 ```
 
 Open **http://127.0.0.1:3210** and sign in with an address on
-`AUTH_ALLOWED_EMAILS`. The Radarr API key stays on the server.
+`AUTH_ALLOWED_EMAILS`. All application pages, including Profile and unknown URLs,
+redirect signed-out visitors to the app's sign-in screen before rendering. Data,
+status, poster and search APIs require an allowlisted session too. Authentication
+and recovery endpoints and `/api/health` remain reachable without a session.
+The Radarr API key stays on the server.
 
 ## Checks
 
