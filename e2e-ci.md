@@ -6,6 +6,9 @@ unit-test jobs. Failures fail the check, and so does a run where any test was
 skipped, flaky or missing (`e2e/verify-results.ts`), or where Sortarr sent the
 fake Radarr a request it does not expect (`e2e/serve.ts`). Reports and logs are
 retained for seven days on success and failure. Authentication storage state is excluded from uploads.
+The repository is public, so its artifacts are too. `e2e/redact.ts` removes the run's
+passwords and emailed codes and links from the reports, and `e2e/run.ts` fails the run
+if one is still in the reports, test results or traces.
 
 Run locally with Bun 1.4.4:
 

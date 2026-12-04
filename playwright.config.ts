@@ -14,6 +14,8 @@ export default defineConfig({
   // A committed test.only would silently drop the rest of the suite.
   forbidOnly: !!process.env.CI,
   reporter: [
+    // First, so the reports below are written without the run's secrets.
+    ['./e2e/redact.ts'],
     ['list'],
     ['html', { outputFolder: 'state/e2e/playwright-report', open: 'never' }],
     // Read by e2e/verify-results.ts after a full run.
