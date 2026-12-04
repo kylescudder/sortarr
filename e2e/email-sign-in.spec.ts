@@ -1,4 +1,10 @@
-import { test, expect, type Browser, type TestInfo } from '@playwright/test'
+import {
+  test,
+  expect,
+  type Browser,
+  type Page,
+  type TestInfo
+} from '@playwright/test'
 import { emailUsers, mail, origin, withDatabase } from './fixtures'
 
 // Sign-in by emailed code and by emailed link, end to end: the real form,
@@ -22,6 +28,11 @@ async function signedOut(browser: Browser, info: TestInfo, host: number) {
     extraHTTPHeaders: { 'cf-connecting-ip': `192.0.2.${host + project}` }
   })
 }
+// The forms are rendered on the server and only take typing once React has
+// hydrated them; hydration clears anything typed before. A slow browser shows
+// this, so wait for each freshly loaded form to finish loading first.
+const formReady = (page: Page) => page.waitForLoadState('networkidle')
+
 const sessionCookies = async (context: Awaited<ReturnType<typeof signedOut>>) =>
   (await context.cookies())
     .map((cookie) => cookie.name)
@@ -41,6 +52,7 @@ test('an invited member signs in for the first time with an emailed code, after 
       .getByRole('link', { name: 'Continue with Email Code', exact: true })
       .click()
     await expect(page).toHaveURL(/\/auth\/email-otp/)
+    await formReady(page)
 
     // Typed as a person might; the code goes to the normalised address.
     await page.locator('#email').fill(invited.toUpperCase())
@@ -113,6 +125,7 @@ test('a member signs in with an emailed link, which works only once', async ({
       .getByRole('link', { name: 'Continue with Magic Link', exact: true })
       .click()
     await expect(page).toHaveURL(/\/auth\/magic-link/)
+    await formReady(page)
     await page.locator('#email').fill(member)
     const sent = page.waitForResponse((r) => r.url().endsWith(SEND_LINK))
     await page.getByRole('button', { name: /send magic link/i }).click()
@@ -158,6 +171,7 @@ test('an address that is not allowed gets the same answer and no email', async (
   try {
     const page = await context.newPage()
     await page.goto('/auth/email-otp')
+    await formReady(page)
     await page.locator('#email').fill(outsider)
     const sentCode = page.waitForResponse((r) => r.url().endsWith(SEND_CODE))
     await page.getByRole('button', { name: 'Send code', exact: true }).click()
@@ -167,6 +181,7 @@ test('an address that is not allowed gets the same answer and no email', async (
     ).toBeVisible()
 
     await page.goto('/auth/magic-link')
+    await formReady(page)
     await page.locator('#email').fill(outsider)
     const sentLink = page.waitForResponse((r) => r.url().endsWith(SEND_LINK))
     await page.getByRole('button', { name: /send magic link/i }).click()
@@ -189,6 +204,7 @@ test('when the email cannot be sent, the magic-link page says so and starts no s
   try {
     const page = await context.newPage()
     await page.goto('/auth/magic-link')
+    await formReady(page)
     await page.locator('#email').fill(undelivered)
     const sent = page.waitForResponse((r) => r.url().endsWith(SEND_LINK))
     await page.getByRole('button', { name: /send magic link/i }).click()
