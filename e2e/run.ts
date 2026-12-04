@@ -14,6 +14,7 @@
 // No production data, accounts or secrets are used.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -181,8 +182,13 @@ try {
   while (radarrPort === port) radarrPort = await freePort()
   const origin = `http://127.0.0.1:${port}`
   const filters = process.argv.slice(2)
+  // e2e/serve.ts lists here any request its fake Radarr does not expect.
+  const unexpectedRadarr = 'state/e2e/radarr-unexpected.log'
+  mkdirSync('state/e2e', { recursive: true })
+  rmSync(unexpectedRadarr, { force: true })
   const env = {
     ...process.env,
+    E2E_RADARR_UNEXPECTED: unexpectedRadarr,
     E2E_PORT: String(port),
     E2E_RADARR_PORT: String(radarrPort),
     E2E_BASE_URL: origin,
@@ -212,6 +218,13 @@ try {
   exitCode = await new Promise<number>((resolve) =>
     child.on('exit', (code) => resolve(code ?? 1))
   )
+  if (existsSync(unexpectedRadarr)) {
+    console.error(
+      'Sortarr made Radarr requests the fake does not expect:\n' +
+        readFileSync(unexpectedRadarr, 'utf8')
+    )
+    exitCode = 1
+  }
   // A filtered run is a developer convenience; only a full run must prove
   // that nothing was skipped, retried or silently dropped.
   if (exitCode === 0 && !filters.length)

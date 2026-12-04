@@ -467,3 +467,35 @@ test('picks stop at twenty films per search', async ({
     0
   )
 })
+
+test('shows every film Radarr is downloading, beyond its first page of ten', async ({
+  page,
+  request
+}, info) => {
+  // Radarr pages its queue ten records at a time unless asked for more.
+  await radarr.reset(request, 'many')
+  await radarr.progress(request, {
+    queue: Array.from({ length: 12 }, (_, index) => ({
+      movieId: 100 + index,
+      status: 'downloading',
+      trackedDownloadStatus: 'ok',
+      trackedDownloadState: 'downloading',
+      size: 1000,
+      sizeleft: 500,
+      timeleft: '00:10:00'
+    }))
+  })
+  await page.goto('/')
+  await expect(page.getByText('12 searching or downloading')).toBeVisible()
+  for (const title of ['Reel Filler 01', 'Reel Filler 11', 'Reel Filler 12'])
+    await expect(rows(page).filter({ hasText: title })).toContainText(
+      'Downloading 50%, about 10 min left'
+    )
+  await expect(
+    rows(page).filter({ hasText: 'Reel Filler 13' })
+  ).not.toContainText('Downloading')
+  await page.screenshot({
+    path: info.outputPath('twelve-downloading.png'),
+    fullPage: true
+  })
+})

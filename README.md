@@ -49,6 +49,10 @@ any test failed, was skipped, needed a retry, or went missing
 (`e2e/verify-results.ts`; raise `MINIMUM_TESTS` when adding journeys). Lint
 refuses `.only`, `.skip`, `.todo` and `.fixme` in test files.
 
+The fake Radarr (`e2e/serve.ts`) answers only the calls Sortarr makes, with
+the method, query and body Radarr expects, and pages its queue ten at a time
+as Radarr does. Any other request fails the run, even if every test passed.
+
 ## Database
 
 Drizzle owns the schema (`src/server/schema.ts`): Better Auth's `auth_*`

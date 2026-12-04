@@ -3,7 +3,8 @@
 Every pull request runs the permanent browser suite in the independent `E2E tests`
 job in `.github/workflows/ci.yml`. It has no dependency on lint, typechecking or
 unit-test jobs. Failures fail the check, and so does a run where any test was
-skipped, flaky or missing (`e2e/verify-results.ts`). Reports and logs are
+skipped, flaky or missing (`e2e/verify-results.ts`), or where Sortarr sent the
+fake Radarr a request it does not expect (`e2e/serve.ts`). Reports and logs are
 retained for seven days on success and failure. Authentication storage state is excluded from uploads.
 
 Run locally with Bun 1.4.4:
