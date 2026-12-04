@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import sharp from 'sharp'
 // Ports come from e2e/run.ts, which picks free ones.
 const appPort = Number(process.env.E2E_PORT)
@@ -137,11 +138,37 @@ const settleHeld = (proceed: boolean) => {
   for (const settle of held) settle(proceed)
   held = []
 }
+// The fake answers only the calls Sortarr makes, as Radarr would: the right
+// method, path, query and body, always with the API key. Anything else is
+// refused and written to E2E_RADARR_UNEXPECTED, which fails the run
+// (e2e/run.ts), even if the app copes with the refusal.
+const unexpectedLog = process.env.E2E_RADARR_UNEXPECTED
+function unexpected(request: Request, why: string, status: number) {
+  const { pathname, search } = new URL(request.url)
+  const line = `${request.method} ${pathname}${search}: ${why}`
+  console.error(`[fake Radarr] unexpected request, ${line}`)
+  if (unexpectedLog) appendFileSync(unexpectedLog, line + '\n')
+  return new Response(null, { status })
+}
+const positiveInteger = (value: unknown) =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0
+// Radarr pages its queue, ten records at a time unless asked for more.
+function queuePage(params: URLSearchParams) {
+  const page = Number(params.get('page') ?? 1)
+  const pageSize = Number(params.get('pageSize') ?? 10)
+  return {
+    page,
+    pageSize,
+    totalRecords: queue.length,
+    records: queue.slice((page - 1) * pageSize, page * pageSize)
+  }
+}
 const mock = Bun.serve({
   hostname: '127.0.0.1',
   port: radarrPort,
   async fetch(request) {
-    const pathname = new URL(request.url).pathname
+    const url = new URL(request.url)
+    const { pathname } = url
     if (pathname === '/control' && request.method === 'POST') {
       const control = await request.json()
       if (control.release) {
@@ -168,20 +195,47 @@ const mock = Bun.serve({
     if (pathname === '/control')
       return Response.json({ commands, requests, waiting: held.length })
     if (request.headers.get('X-Api-Key') !== 'fixture-key')
-      return new Response(null, { status: 401 })
+      return unexpected(request, 'missing or wrong API key', 401)
     requests.push(pathname)
     if (mode === 'unauthorized') return new Response(null, { status: 401 })
-    if (pathname === '/radarr/api/v3/movie')
+    const route = pathname.replace(/^\/radarr\/api\/v3\//, '')
+    const poster = route.match(/^mediacover\/(\d+)\/poster-(250|500)\.jpg$/)
+    const known =
+      ['movie', 'tag', 'queue', 'history/since'].includes(route) ||
+      /^command(\/\d+)?$/.test(route) ||
+      poster
+    if (!pathname.startsWith('/radarr/api/v3/') || !known)
+      return unexpected(request, 'not an endpoint Sortarr uses', 404)
+    const method = route === 'command' ? 'POST' : 'GET'
+    if (request.method !== method)
+      return unexpected(request, `expected ${method}`, 405)
+
+    if (route === 'movie')
       return Response.json(
         [...movies, ...(mode === 'many' ? extras : [])].map((m) =>
           mode === 'downloaded' && m.id === 1 ? { ...m, hasFile: true } : m
         )
       )
-    if (pathname === '/radarr/api/v3/tag')
+    if (route === 'tag')
       return Response.json([{ id: 1, label: 'Director shorts' }])
-    if (pathname === '/radarr/api/v3/command') {
+    if (route === 'command') {
+      if (!request.headers.get('Content-Type')?.startsWith('application/json'))
+        return unexpected(request, 'body is not JSON', 415)
+      const body = await request.json().catch(() => null)
+      const ids: unknown = body?.movieIds
+      if (
+        body?.name !== 'MoviesSearch' ||
+        !Array.isArray(ids) ||
+        !ids.length ||
+        !ids.every(positiveInteger) ||
+        new Set(ids).size !== ids.length
+      )
+        return unexpected(
+          request,
+          `not a MoviesSearch for distinct film IDs: ${JSON.stringify(body)}`,
+          400
+        )
       if (mode === 'search-failed') return new Response(null, { status: 500 })
-      const body = await request.json()
       if (
         mode === 'slow-command' &&
         !(await new Promise<boolean>((settle) => held.push(settle)))
@@ -190,23 +244,28 @@ const mock = Bun.serve({
       commands.push(body)
       return Response.json({ id: 42, status: 'queued' }, { status: 201 })
     }
-    const poster = pathname.match(
-      /^\/radarr\/api\/v3\/mediacover\/(\d+)\/poster-(250|500)\.jpg$/
-    )
     if (poster)
       return ['1', '2'].includes(poster[1])
         ? new Response(posterJpeg, {
             headers: { 'Content-Type': 'image/jpeg' }
           })
         : new Response(null, { status: 404 })
-    if (pathname === '/radarr/api/v3/command/42')
-      return Response.json({ id: 42, status: commandStatus })
-    if (pathname === '/radarr/api/v3/queue' && mode === 'queue-failed')
-      return new Response(null, { status: 500 })
-    if (pathname === '/radarr/api/v3/queue')
-      return Response.json({ records: queue })
-    if (pathname === '/radarr/api/v3/history/since') return Response.json(grabs)
-    return new Response(null, { status: 404 })
+    // Radarr forgets finished commands, so an old ID is a plain 404.
+    if (route.startsWith('command/'))
+      return route === 'command/42'
+        ? Response.json({ id: 42, status: commandStatus })
+        : new Response(null, { status: 404 })
+    if (route === 'queue')
+      return mode === 'queue-failed'
+        ? new Response(null, { status: 500 })
+        : Response.json(queuePage(url.searchParams))
+    // history/since: Sortarr asks only for grabs since a given time.
+    const since = url.searchParams.get('date')
+    if (!since || Number.isNaN(Date.parse(since)))
+      return unexpected(request, 'missing or invalid date', 400)
+    if (url.searchParams.get('eventType') !== 'grabbed')
+      return unexpected(request, 'expected eventType=grabbed', 400)
+    return Response.json(grabs)
   }
 })
 const child = Bun.spawn(['bun', 'server/production.ts'], {
