@@ -57,3 +57,55 @@ for (const iphoneLimit of [false, true])
     await page.getByRole('menuitem', { name: /delete|remove/i }).click()
     await expect(avatar).toHaveCount(0)
   })
+
+test('when the sign-in check is refused, the profile says so and checks again on request', async ({
+  browser
+}, info) => {
+  // The member's session, from a client address of its own (Cloudflare sets
+  // this header in production), so using up its rate limit affects no other
+  // test. Hosts are 5 apart, leaving room for more projects.
+  const project = info.config.projects.findIndex(
+    (p) => p.name === info.project.name
+  )
+  const context = await browser.newContext({
+    extraHTTPHeaders: { 'cf-connecting-ip': `192.0.2.${120 + project}` }
+  })
+  try {
+    // Use up Better Auth's real limit of 60 session checks a minute.
+    let status = 200
+    for (let i = 0; i < 61 && status !== 429; i++)
+      status = (await context.request.get('/api/auth/get-session')).status()
+    expect(status).toBe(429)
+
+    const page = await context.newPage()
+    const refused = page.waitForResponse(
+      (r) => r.url().includes('/api/auth/get-session') && r.status() === 429
+    )
+    await page.goto('/profile')
+    await refused
+    // Said at once, not after Better Auth UI's retries, and the member, who
+    // is signed in, is not sent to sign in.
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText(
+      'Sortarr couldn’t check that you’re signed in. Please try again in a moment.'
+    )
+    await expect(page).toHaveURL(/\/profile$/)
+    await info.attach('sign-in check refused', {
+      body: await page.screenshot(),
+      contentType: 'image/png'
+    })
+
+    // A new client address stands in for the minute passing.
+    await context.setExtraHTTPHeaders({
+      'cf-connecting-ip': `192.0.2.${125 + project}`
+    })
+    await alert.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByLabel('Verified email')).toHaveValue(
+      process.env.E2E_USERNAME!
+    )
+    await expect(alert).toHaveCount(0)
+    await expect(page).toHaveURL(/\/profile$/)
+  } finally {
+    await context.close()
+  }
+})
