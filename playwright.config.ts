@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test'
+import { defineConfig, devices } from '@playwright/test'
 // Run through `bun run test:e2e`, which provisions a throwaway database and a
 // signed-in member, and picks free ports, before Playwright starts.
 // Without them (for example when an editor lists the tests) the config still
@@ -26,14 +26,39 @@ export default defineConfig({
     screenshot: 'on',
     trace: 'retain-on-failure'
   },
+  // Each project is its own client (Cloudflare sets cf-connecting-ip in
+  // production), so Better Auth's per-client rate limits, which stay on, count
+  // one project's requests at a time. Shared, three projects' session checks
+  // went over 60 a minute. Tests that sign in use addresses of their own.
   projects: [
     {
       name: 'desktop',
-      use: { browserName: 'chromium', viewport: { width: 1440, height: 1000 } }
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 1440, height: 1000 },
+        extraHTTPHeaders: { 'cf-connecting-ip': '192.0.2.101' }
+      }
     },
     {
       name: 'mobile',
-      use: { browserName: 'chromium', viewport: { width: 390, height: 844 } }
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 390, height: 844 },
+        extraHTTPHeaders: { 'cf-connecting-ip': '192.0.2.102' }
+      }
+    },
+    {
+      // Safari's engine with an iPhone's screen, touch and user agent. Closer
+      // to iOS Safari than the Chromium phone viewport, but not the real
+      // thing: WebKit on Linux or macOS is not Safari on an iPhone.
+      name: 'iphone',
+      use: {
+        ...devices['iPhone 15'],
+        extraHTTPHeaders: { 'cf-connecting-ip': '192.0.2.103' }
+      },
+      // The passkey test drives Chromium's virtual authenticator over CDP,
+      // which WebKit doesn't have.
+      testIgnore: /passkey\.spec\.ts$/
     }
   ],
   webServer: {

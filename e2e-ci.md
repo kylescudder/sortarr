@@ -11,7 +11,7 @@ Run locally with Bun 1.4.4:
 
 ```sh
 HUSKY=0 bun install --frozen-lockfile
-bunx --no-install playwright install chromium
+bunx --no-install playwright install chromium webkit
 bun run test:e2e
 ```
 
