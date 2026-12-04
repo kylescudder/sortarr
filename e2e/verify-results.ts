@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 
 // Every test runs in the desktop, mobile and iphone projects, except the
 // passkey test, which runs in Chromium only.
-const MINIMUM_TESTS = 77
+const MINIMUM_TESTS = 80
 const { stats } = JSON.parse(
   await readFile('state/e2e/results.json', 'utf8')
 ) as {

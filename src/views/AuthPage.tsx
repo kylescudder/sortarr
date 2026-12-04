@@ -1,11 +1,13 @@
 import { getRouteApi, Navigate } from '@tanstack/react-router'
 import { Auth } from '@/components/auth/auth'
+import { useIsHydrated } from '@/components/auth/use-is-hydrated'
 import { BetterAuthUIProvider } from '@/components/BetterAuthUIProvider'
 
 const routeApi = getRouteApi('/auth/$path')
 
 export function AuthPage() {
   const { path } = routeApi.useParams()
+  const hydrated = useIsHydrated()
   // Accounts are never self-registered; allowlisted members start with an
   // email code or magic link.
   if (path === 'sign-up')
@@ -26,7 +28,13 @@ export function AuthPage() {
           <div className='bulbs' aria-hidden='true' />
         </header>
         <BetterAuthUIProvider>
-          <Auth path={path} className='w-full text-left' />
+          {/* Until the scripts load, the server-rendered form is plain HTML:
+              what is typed can be lost when React takes over, and Enter
+              submits it as a GET, putting the password in the address bar.
+              Disabled until then; links to the other methods still work. */}
+          <fieldset disabled={!hydrated} className='m-0 min-w-0 border-0 p-0'>
+            <Auth path={path} className='w-full text-left' />
+          </fieldset>
         </BetterAuthUIProvider>
       </main>
     </div>

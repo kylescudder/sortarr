@@ -99,3 +99,73 @@ test('an address that is no longer allowed cannot sign in, even with the right p
     await context.close()
   }
 })
+
+// The app's scripts. Holding them keeps a page as the server sent it, as on a
+// slow phone before React has taken over the form.
+const SCRIPTS = /\.js(\?|$)/
+
+test('sign-in forms wait for the page to load, so nothing typed is lost and Enter never puts a password in the address', async ({
+  browser,
+  browserName
+}, info) => {
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] }
+  })
+  try {
+    const page = await context.newPage()
+    // Routing also turns off the browser cache, so every load fetches them.
+    let scripts = Promise.resolve()
+    await page.route(SCRIPTS, async (route) => {
+      await scripts
+      await route.continue()
+    })
+    for (const { path, fields, submit } of [
+      {
+        path: '/auth/sign-in',
+        fields: ['#email', '#password'],
+        submit: 'Sign In'
+      },
+      { path: '/auth/email-otp', fields: ['#email'], submit: 'Send code' },
+      {
+        path: '/auth/magic-link',
+        fields: ['#email'],
+        submit: 'Send Magic Link'
+      }
+    ]) {
+      let release = () => {}
+      scripts = new Promise<void>((resolve) => (release = resolve))
+      try {
+        await page.goto(path, { waitUntil: 'commit' })
+        // Plain HTML: typing could be lost, and Enter would submit the form
+        // as a GET with the password in the address. So nothing is usable.
+        for (const field of fields)
+          await expect(page.locator(field), path).toBeDisabled()
+        await expect(
+          page.getByRole('button', { name: submit, exact: true }),
+          path
+        ).toBeDisabled()
+        // WebKit won't take a screenshot while the page's scripts are held.
+        if (path === '/auth/sign-in' && browserName !== 'webkit')
+          await info.attach('sign-in form before the page has loaded', {
+            body: await page.screenshot(),
+            contentType: 'image/png'
+          })
+      } finally {
+        release()
+      }
+
+      // Once loaded, the form takes what is typed and keeps it.
+      const email = `early-${info.project.name}@example.test`
+      await page.locator('#email').fill(email)
+      await page.waitForLoadState('networkidle')
+      await expect(page.locator('#email'), path).toHaveValue(email)
+      await expect(
+        page.getByRole('button', { name: submit, exact: true }),
+        path
+      ).toBeEnabled()
+      expect(new URL(page.url()).search, path).toBe('')
+    }
+  } finally {
+    await context.close()
+  }
+})
