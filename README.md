@@ -43,8 +43,11 @@ bun run test:e2e   # provisions its own throwaway Postgres and member
 
 `test:e2e` starts a throwaway Postgres (or uses `E2E_DATABASE_URL`), seeds a
 verified member with a random password, then runs Playwright against the
-production build and a fake Radarr. It never contacts a real Radarr or sends
-email.
+production build and a fake Radarr, each on a free port. It never contacts a
+real Radarr or sends email. A full run (no Playwright arguments) then fails if
+any test failed, was skipped, needed a retry, or went missing
+(`e2e/verify-results.ts`; raise `MINIMUM_TESTS` when adding journeys). Lint
+refuses `.only`, `.skip`, `.todo` and `.fixme` in test files.
 
 ## Database
 

@@ -1,4 +1,10 @@
 import sharp from 'sharp'
+// Ports come from e2e/run.ts, which picks free ones.
+const appPort = Number(process.env.E2E_PORT)
+const radarrPort = Number(process.env.E2E_RADARR_PORT)
+if (!appPort || !radarrPort)
+  throw new Error('E2E_PORT and E2E_RADARR_PORT are set by bun run test:e2e.')
+const origin = `http://127.0.0.1:${appPort}`
 const movies = [
   {
     id: 1,
@@ -94,6 +100,20 @@ const movies = [
     status: 'announced'
   }
 ]
+// The 'many' mode adds 25 more missing films, more than one search may take.
+const extras = Array.from({ length: 25 }, (_, index) => ({
+  id: 100 + index,
+  title: `Reel Filler ${String(index + 1).padStart(2, '0')}`,
+  year: 2010,
+  runtime: 30 + index,
+  hasFile: false,
+  monitored: true,
+  isAvailable: true,
+  tags: [],
+  genres: ['Documentary'],
+  overview: '',
+  status: 'released'
+}))
 // A small JPEG standing in for Radarr's resized posters.
 const posterJpeg = await sharp({
   create: { width: 250, height: 375, channels: 3, background: '#7a3d14' }
@@ -107,13 +127,25 @@ let requests: string[] = []
 let commandStatus = 'started'
 let queue: unknown[] = []
 let grabs: unknown[] = []
+// The 'slow-command' mode holds each search until the test releases it, so a
+// second submission can be made while the first is still with Radarr.
+// A reset drops held searches instead, so one never reaches the next test.
+let held: ((proceed: boolean) => void)[] = []
+const settleHeld = (proceed: boolean) => {
+  for (const settle of held) settle(proceed)
+  held = []
+}
 const mock = Bun.serve({
   hostname: '127.0.0.1',
-  port: 43211,
+  port: radarrPort,
   async fetch(request) {
     const pathname = new URL(request.url).pathname
     if (pathname === '/control' && request.method === 'POST') {
       const control = await request.json()
+      if (control.release) {
+        settleHeld(true)
+        return Response.json({ ok: true })
+      }
       if ('progress' in control) {
         // Change only Radarr's progress, keeping the rest of the fixture.
         commandStatus = control.progress.commandStatus ?? commandStatus
@@ -122,6 +154,7 @@ const mock = Bun.serve({
         if (control.progress.mode !== undefined) mode = control.progress.mode
         return Response.json({ ok: true })
       }
+      settleHeld(false)
       mode = control.mode || ''
       commands = []
       requests = []
@@ -130,14 +163,15 @@ const mock = Bun.serve({
       grabs = []
       return Response.json({ ok: true })
     }
-    if (pathname === '/control') return Response.json({ commands, requests })
+    if (pathname === '/control')
+      return Response.json({ commands, requests, waiting: held.length })
     if (request.headers.get('X-Api-Key') !== 'fixture-key')
       return new Response(null, { status: 401 })
     requests.push(pathname)
     if (mode === 'unauthorized') return new Response(null, { status: 401 })
     if (pathname === '/radarr/api/v3/movie')
       return Response.json(
-        movies.map((m) =>
+        [...movies, ...(mode === 'many' ? extras : [])].map((m) =>
           mode === 'downloaded' && m.id === 1 ? { ...m, hasFile: true } : m
         )
       )
@@ -145,7 +179,13 @@ const mock = Bun.serve({
       return Response.json([{ id: 1, label: 'Director shorts' }])
     if (pathname === '/radarr/api/v3/command') {
       if (mode === 'search-failed') return new Response(null, { status: 500 })
-      commands.push(await request.json())
+      const body = await request.json()
+      if (
+        mode === 'slow-command' &&
+        !(await new Promise<boolean>((settle) => held.push(settle)))
+      )
+        return new Response(null, { status: 503 })
+      commands.push(body)
       return Response.json({ id: 42, status: 'queued' }, { status: 201 })
     }
     const poster = pathname.match(
@@ -171,10 +211,10 @@ const child = Bun.spawn(['bun', 'server/production.ts'], {
   env: {
     ...process.env,
     HOST: '127.0.0.1',
-    PORT: '43210',
-    APP_ORIGIN: 'http://127.0.0.1:43210',
-    BETTER_AUTH_URL: 'http://127.0.0.1:43210',
-    RADARR_URL: 'http://127.0.0.1:43211/radarr',
+    PORT: String(appPort),
+    APP_ORIGIN: origin,
+    BETTER_AUTH_URL: origin,
+    RADARR_URL: `http://127.0.0.1:${radarrPort}/radarr`,
     RADARR_API_KEY: 'fixture-key'
   },
   stdout: 'inherit',
