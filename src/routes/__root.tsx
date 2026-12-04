@@ -1,8 +1,22 @@
-import { createRootRoute } from '@tanstack/react-router'
+import { createRootRoute, redirect } from '@tanstack/react-router'
+import { getViewer } from '@/lib/viewer'
 import styles from '@/styles.css?url'
 import { RootComponent, RootDocument } from '../views/RootLayout'
 
 export const Route = createRootRoute({
+  // Guard every application page before SSR and client navigation, including
+  // Profile and unknown URLs. Authentication and recovery must stay reachable.
+  beforeLoad: async ({ location }) => {
+    if (location.pathname.startsWith('/auth/')) return
+    if (!(await getViewer())) {
+      throw redirect({
+        statusCode: 302,
+        href:
+          '/auth/sign-in?redirectTo=' +
+          encodeURIComponent(location.pathname + location.searchStr)
+      })
+    }
+  },
   head: () => ({
     meta: [
       { charSet: 'UTF-8' },
