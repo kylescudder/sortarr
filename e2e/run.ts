@@ -2,14 +2,18 @@
 //
 // 1. Starts a throwaway Postgres cluster (initdb in a temp dir, free port),
 //    unless E2E_DATABASE_URL already names a disposable local database.
-// 2. Migrates it and seeds throwaway, verified password users: an allowlisted
-//    member and an outsider who is not on the allowlist. The random
-//    credentials exist only in this process and the Playwright child.
-// 3. Builds the app, then runs Playwright. playwright.config.ts starts the
+// 2. Migrates it and seeds throwaway, verified password users: allowlisted
+//    members and an outsider who is not on the allowlist. A few more
+//    allowlisted addresses have no account yet, as for a newly invited
+//    member. The random credentials exist only in this process and the
+//    Playwright child.
+// 3. Starts a fake Brevo (e2e/brevo.ts) so sign-in emails can be read by the
+//    tests and are never mailed.
+// 4. Builds the app, then runs Playwright. playwright.config.ts starts the
 //    production server against the throwaway database, beside a fake Radarr,
 //    each on a free port. A full run then checks that no test failed, was
 //    skipped, needed a retry or went missing (e2e/verify-results.ts).
-// 4. Stops the cluster and deletes its directory, even on failure.
+// 5. Stops the cluster and deletes its directory, even on failure.
 //
 // No production data, accounts or secrets are used.
 import { spawn, spawnSync } from 'node:child_process'
@@ -21,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hashPassword } from 'better-auth/crypto'
 import postgres from 'postgres'
+import { startFakeBrevo } from './brevo'
 
 // Per-repository settings.
 const DATABASE_NAME = 'sortarr_e2e'
@@ -139,9 +144,16 @@ async function throwawayDatabase() {
 }
 
 async function seedUsers(databaseUrl: string) {
-  // The member is allowlisted. The outsider is a verified account whose
-  // address is not on the allowlist, as after access is removed.
-  const users = ['E2E Tester', 'Former Member'].map((name) => ({
+  // The first member is allowlisted and signs in for every test. The
+  // outsider is a verified account whose address is not on the allowlist, as
+  // after access is removed. The email members sign in by emailed link, one
+  // per project, since each address may be sent one email a minute.
+  const users = [
+    'E2E Tester',
+    'Former Member',
+    'Email Member Desktop',
+    'Email Member Mobile'
+  ].map((name) => ({
     name,
     email: `e2e-${randomUUID()}@example.test`,
     password: randomBytes(24).toString('base64url')
@@ -154,7 +166,7 @@ async function seedUsers(databaseUrl: string) {
   try {
     // Reused disposable databases must start a new run's auth budget.
     // Rate limits remain enabled and accumulate normally within the run.
-    await sql`TRUNCATE auth_rate_limit`
+    await sql`TRUNCATE auth_rate_limit, auth_email_limit`
     for (const { name, email, password } of users) {
       const userId = randomUUID()
       await sql`INSERT INTO auth_user (id, name, email, email_verified)
@@ -172,7 +184,29 @@ let exitCode = 1
 try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })
-  const [user, outsider] = await seedUsers(databaseUrl)
+  const [user, outsider, desktopMember, mobileMember] =
+    await seedUsers(databaseUrl)
+  // Addresses for the email sign-in tests (e2e/email-sign-in.spec.ts), one
+  // set per project. Invited addresses are allowlisted but have no account.
+  const invited = () => `e2e-invited-${randomUUID()}@example.test`
+  const emailUsers = {
+    desktop: {
+      member: desktopMember.email,
+      invited: invited(),
+      undelivered: invited()
+    },
+    mobile: {
+      member: mobileMember.email,
+      invited: invited(),
+      undelivered: invited()
+    }
+  }
+  const brevo = startFakeBrevo({
+    port: 0,
+    apiKey: randomBytes(16).toString('hex'),
+    from: 'e2e@example.test'
+  })
+  cleanup.push(() => brevo.server.stop(true))
   if (process.env.E2E_SKIP_BUILD !== '1') run(BUILD)
 
   // e2e/serve.ts runs the production server beside a fake Radarr, each on a
@@ -198,8 +232,10 @@ try {
     E2E_PASSWORD: user.password,
     E2E_OUTSIDER_USERNAME: outsider.email,
     E2E_OUTSIDER_PASSWORD: outsider.password,
-    // Production server settings for the throwaway environment. Email is
-    // never sent: the seeded user signs in with a password. Radarr is the
+    E2E_BREVO_PORT: String(brevo.server.port),
+    E2E_EMAIL_USERS: JSON.stringify(emailUsers),
+    // Production server settings for the throwaway environment. Sign-in
+    // emails go to the fake Brevo above and are never mailed. Radarr is the
     // fake in e2e/serve.ts, so nothing real is searched or downloaded.
     NODE_ENV: 'test',
     PORT: String(port),
@@ -207,9 +243,13 @@ try {
     APP_ORIGIN: origin,
     BETTER_AUTH_URL: origin,
     BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
-    BREVO_API_KEY: 'e2e-unused',
+    BREVO_API_URL: brevo.url,
+    BREVO_API_KEY: brevo.apiKey,
     AUTH_EMAIL_FROM: 'e2e@example.test',
-    AUTH_ALLOWED_EMAILS: user.email
+    AUTH_ALLOWED_EMAILS: [
+      user.email,
+      ...Object.values(emailUsers).flatMap(Object.values)
+    ].join(',')
   }
   const child = spawn(
     'bunx',
@@ -223,6 +263,13 @@ try {
     console.error(
       'Sortarr made Radarr requests the fake does not expect:\n' +
         readFileSync(unexpectedRadarr, 'utf8')
+    )
+    exitCode = 1
+  }
+  if (brevo.unexpected.length) {
+    console.error(
+      'Sortarr sent the fake Brevo requests it does not expect:\n' +
+        brevo.unexpected.join('\n')
     )
     exitCode = 1
   }

@@ -32,6 +32,25 @@ const origin = z
   })
   .transform((value) => new URL(value).origin)
 
+// Where sign-in emails go. Brevo's API by default. The API key is sent there,
+// so only https is allowed, except to this machine (the e2e suite's stand-in).
+const brevoApiUrl = z
+  .url()
+  .refine((value) => {
+    if (!URL.canParse(value)) return false
+    const url = new URL(value)
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    return (
+      (url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    )
+  })
+  .transform((value) => value.replace(/\/+$/, ''))
+  .default('https://api.brevo.com/v3')
+
 const validation = {
   emptyStringAsUndefined: true,
   onValidationError(issues: readonly { path?: readonly unknown[] }[]): never {
@@ -56,6 +75,7 @@ export function readEnv(runtimeEnv: RuntimeEnv = process.env) {
       BETTER_AUTH_URL: origin,
       BETTER_AUTH_SECRET: z.string().min(32),
       BREVO_API_KEY: z.string().min(1),
+      BREVO_API_URL: brevoApiUrl,
       AUTH_EMAIL_FROM: z.email(),
       AUTH_EMAIL_DAILY_LIMIT: z.coerce
         .number()

@@ -155,3 +155,25 @@ test('allowed emails are validated, normalized and never empty', () => {
       'AUTH_ALLOWED_EMAILS'
     )
 })
+
+test('sign-in email goes to Brevo unless a safe address is configured', () => {
+  expect(readEnv(valid).BREVO_API_URL).toBe('https://api.brevo.com/v3')
+  expect(
+    readEnv({ ...valid, BREVO_API_URL: 'https://mail.example.com/v3/' })
+      .BREVO_API_URL
+  ).toBe('https://mail.example.com/v3')
+  // Plain http only to this machine, as the e2e suite's stand-in Brevo uses.
+  for (const local of ['http://127.0.0.1:4100/v3', 'http://localhost:4100/v3'])
+    expect(readEnv({ ...valid, BREVO_API_URL: local }).BREVO_API_URL).toBe(
+      local
+    )
+  // The API key is sent with every email, so refuse anything that could leak it.
+  for (const BREVO_API_URL of [
+    'http://mail.example.com/v3',
+    'https://user:pass@mail.example.com/v3',
+    'https://mail.example.com/v3?key=1',
+    'ftp://mail.example.com/v3',
+    'not a url'
+  ])
+    expect(() => readEnv({ ...valid, BREVO_API_URL })).toThrow('BREVO_API_URL')
+})
