@@ -11,13 +11,15 @@ const SEND_CODE = '/api/auth/email-otp/send-verification-otp'
 const SEND_LINK = '/api/auth/sign-in/magic-link'
 
 // A signed-out browser with a client address of its own (Cloudflare sets this
-// header in production), so each test has its own sign-in rate-limit budget.
+// header in production), so each test in each project has its own sign-in
+// rate-limit budget. Hosts are 5 apart, leaving room for more projects.
 async function signedOut(browser: Browser, info: TestInfo, host: number) {
+  const project = info.config.projects.findIndex(
+    (p) => p.name === info.project.name
+  )
   return browser.newContext({
     storageState: { cookies: [], origins: [] },
-    extraHTTPHeaders: {
-      'cf-connecting-ip': `192.0.2.${host + (info.project.name === 'mobile' ? 1 : 0)}`
-    }
+    extraHTTPHeaders: { 'cf-connecting-ip': `192.0.2.${host + project}` }
   })
 }
 const sessionCookies = async (context: Awaited<ReturnType<typeof signedOut>>) =>
@@ -101,8 +103,8 @@ test('a member signs in with an emailed link, which works only once', async ({
   request
 }, info) => {
   const { member } = emailUsers(info.project.name)
-  const context = await signedOut(browser, info, 62)
-  const replay = await signedOut(browser, info, 64)
+  const context = await signedOut(browser, info, 65)
+  const replay = await signedOut(browser, info, 70)
   try {
     const page = await context.newPage()
     await page.goto('/profile')
@@ -152,7 +154,7 @@ test('an address that is not allowed gets the same answer and no email', async (
   request
 }, info) => {
   const outsider = process.env.E2E_OUTSIDER_USERNAME!
-  const context = await signedOut(browser, info, 66)
+  const context = await signedOut(browser, info, 75)
   try {
     const page = await context.newPage()
     await page.goto('/auth/email-otp')
@@ -182,7 +184,7 @@ test('when the email cannot be sent, the magic-link page says so and starts no s
   request
 }, info) => {
   const { undelivered } = emailUsers(info.project.name)
-  const context = await signedOut(browser, info, 68)
+  const context = await signedOut(browser, info, 80)
   await mail.fail(request, true)
   try {
     const page = await context.newPage()

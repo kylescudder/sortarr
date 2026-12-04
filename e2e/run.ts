@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hashPassword } from 'better-auth/crypto'
 import postgres from 'postgres'
+import playwrightConfig from '../playwright.config'
 import { startFakeBrevo } from './brevo'
 
 // Per-repository settings.
@@ -143,16 +144,18 @@ async function throwawayDatabase() {
   return `postgres://postgres@127.0.0.1:${port}/${DATABASE_NAME}`
 }
 
+// Every Playwright project runs the email sign-in tests, each with addresses
+// of its own, since each address may be sent one email a minute.
+const PROJECTS = (playwrightConfig.projects ?? []).map((p) => p.name!)
+
 async function seedUsers(databaseUrl: string) {
   // The first member is allowlisted and signs in for every test. The
   // outsider is a verified account whose address is not on the allowlist, as
-  // after access is removed. The email members sign in by emailed link, one
-  // per project, since each address may be sent one email a minute.
+  // after access is removed. The email members sign in by emailed link.
   const users = [
     'E2E Tester',
     'Former Member',
-    'Email Member Desktop',
-    'Email Member Mobile'
+    ...PROJECTS.map((project) => `Email Member ${project}`)
   ].map((name) => ({
     name,
     email: `e2e-${randomUUID()}@example.test`,
@@ -184,23 +187,20 @@ let exitCode = 1
 try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })
-  const [user, outsider, desktopMember, mobileMember] =
-    await seedUsers(databaseUrl)
+  const [user, outsider, ...emailMembers] = await seedUsers(databaseUrl)
   // Addresses for the email sign-in tests (e2e/email-sign-in.spec.ts), one
   // set per project. Invited addresses are allowlisted but have no account.
   const invited = () => `e2e-invited-${randomUUID()}@example.test`
-  const emailUsers = {
-    desktop: {
-      member: desktopMember.email,
-      invited: invited(),
-      undelivered: invited()
-    },
-    mobile: {
-      member: mobileMember.email,
-      invited: invited(),
-      undelivered: invited()
-    }
-  }
+  const emailUsers = Object.fromEntries(
+    PROJECTS.map((project, index) => [
+      project,
+      {
+        member: emailMembers[index].email,
+        invited: invited(),
+        undelivered: invited()
+      }
+    ])
+  )
   const brevo = startFakeBrevo({
     port: 0,
     apiKey: randomBytes(16).toString('hex'),
