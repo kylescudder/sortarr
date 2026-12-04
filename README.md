@@ -132,6 +132,12 @@ password later from Profile. The allowlist is checked on every request, so
 removing an address revokes access immediately. Everything except
 `/api/health` and the sign-in pages requires a signed-in member.
 
+Any address gets the same answer when it asks for a sign-in email, whether or
+not it is allowlisted, so the forms never reveal who is allowed in. The
+exception is when Brevo refuses the email: a member is told it could not be
+sent and can ask again straight away, while an outsider still gets the usual
+answer, so during a Brevo outage the forms do show who is allowlisted.
+
 ## Runtime configuration
 
 | Variable                 | Required | Purpose                                                                               |

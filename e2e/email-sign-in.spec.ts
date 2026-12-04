@@ -216,3 +216,51 @@ test('when the email cannot be sent, the magic-link page says so and starts no s
     await context.close()
   }
 })
+
+test('when the code email cannot be sent, the page says so, and the member can ask again once email works', async ({
+  browser,
+  request
+}, info) => {
+  const { undelivered } = emailUsers(info.project.name)
+  const context = await signedOut(browser, info, 85)
+  await mail.fail(request, true)
+  try {
+    const page = await context.newPage()
+    await page.goto('/auth/email-otp')
+    await formReady(page)
+    await page.locator('#email').fill(undelivered)
+    const sendCode = page.getByRole('button', {
+      name: 'Send code',
+      exact: true
+    })
+    const verify = page.getByRole('button', {
+      name: 'Verify code',
+      exact: true
+    })
+    const refused = page.waitForResponse((r) => r.url().endsWith(SEND_CODE))
+    await sendCode.click()
+    expect((await refused).status()).toBe(503)
+    await expect(page.getByRole('alert')).toHaveText(
+      'The sign-in email could not be sent. Please try again later.'
+    )
+    await expect(verify).toHaveCount(0)
+    expect(await mail.inbox(request, undelivered)).toEqual([])
+    expect(await sessionCookies(context)).toEqual([])
+    await info.attach('code email could not be sent', {
+      body: await page.screenshot(),
+      contentType: 'image/png'
+    })
+
+    // The refused email didn't use up the address's one email a minute, so
+    // asking again straight away sends a code.
+    await mail.fail(request, false)
+    const sent = page.waitForResponse((r) => r.url().endsWith(SEND_CODE))
+    await sendCode.click()
+    expect((await sent).status()).toBe(200)
+    await expect(verify).toBeVisible()
+    expect(await mail.inbox(request, undelivered)).toHaveLength(1)
+  } finally {
+    await mail.fail(request, false)
+    await context.close()
+  }
+})
