@@ -43,8 +43,10 @@ bun run test:e2e   # provisions its own throwaway Postgres and member
 
 `test:e2e` starts a throwaway Postgres (or uses `E2E_DATABASE_URL`), seeds a
 verified member with a random password, then runs Playwright against the
-production build and a fake Radarr, each on a free port. It never contacts a
-real Radarr or sends email. A full run (no Playwright arguments) then fails if
+production build and a fake Radarr, each on a free port. Sign-in emails go to
+a fake Brevo (`e2e/brevo.ts`, through `BREVO_API_URL`), so the tests sign in
+with emailed codes and links without mailing anyone. It never contacts a real
+Radarr or Brevo. A full run (no Playwright arguments) then fails if
 any test failed, was skipped, needed a retry, or went missing
 (`e2e/verify-results.ts`; raise `MINIMUM_TESTS` when adding journeys). Lint
 refuses `.only`, `.skip`, `.todo` and `.fixme` in test files.
@@ -133,6 +135,7 @@ removing an address revokes access immediately. Everything except
 | `BETTER_AUTH_URL`        | yes      | Must equal `APP_ORIGIN`                                                               |
 | `BETTER_AUTH_SECRET`     | yes      | 32+ random characters, stable across releases                                         |
 | `BREVO_API_KEY`          | yes      | Transactional email                                                                   |
+| `BREVO_API_URL`          | no       | Brevo API base; defaults to `https://api.brevo.com/v3`. Leave unset outside tests     |
 | `AUTH_EMAIL_FROM`        | yes      | `sortarr@kylescudder.co.uk`                                                           |
 | `AUTH_EMAIL_DAILY_LIMIT` | yes      | `40`                                                                                  |
 | `AUTH_ALLOWED_EMAILS`    | yes      | Comma-separated addresses that may sign in                                            |

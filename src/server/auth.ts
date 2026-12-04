@@ -11,7 +11,11 @@ let instance: ReturnType<typeof createSortarrAuth> | undefined
 export function getBetterAuth() {
   if (instance) return instance
   const env = readEnv()
-  const mail = { apiKey: env.BREVO_API_KEY, from: env.AUTH_EMAIL_FROM }
+  const mail = {
+    apiUrl: env.BREVO_API_URL,
+    apiKey: env.BREVO_API_KEY,
+    from: env.AUTH_EMAIL_FROM
+  }
   instance = createSortarrAuth(
     db,
     {

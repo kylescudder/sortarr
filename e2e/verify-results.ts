@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 
 // Every test runs once in the desktop project and once in the mobile one.
-const MINIMUM_TESTS = 42
+const MINIMUM_TESTS = 52
 const { stats } = JSON.parse(
   await readFile('state/e2e/results.json', 'utf8')
 ) as {
