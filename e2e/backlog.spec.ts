@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import postgres from 'postgres'
+import { origin, radarr, withDatabase } from './fixtures'
 const reel = (page: Page) => page.getByRole('list', { name: 'Missing films' })
 const rows = (page: Page) => reel(page).getByRole('listitem')
 // Radix Select renders a combobox button and a listbox, not a native <select>.
@@ -8,19 +8,9 @@ async function choose(page: Page, label: string, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click()
 }
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:43211/control', { data: { mode: '' } })
-  // Each test starts with no search history in the throwaway e2e database
-  // (bun run test:e2e provides DATABASE_URL).
-  const sql = postgres(process.env.DATABASE_URL!, {
-    max: 1,
-    connect_timeout: 2,
-    onnotice: () => {}
-  })
-  try {
-    await sql`DELETE FROM search_request`
-  } finally {
-    await sql.end()
-  }
+  await radarr.reset(request)
+  // Each test starts with no search history in the throwaway e2e database.
+  await withDatabase((sql) => sql`DELETE FROM search_request`)
 })
 test('finds the shortest missing films and searches a selected batch', async ({
   page,
@@ -57,19 +47,14 @@ test('finds the shortest missing films and searches a selected batch', async ({
   await expect(
     page.getByRole('alertdialog', { name: 'Search for 1 film?' })
   ).toContainText('automatically')
-  expect(
-    (await (await request.get('http://127.0.0.1:43211/control')).json())
-      .commands
-  ).toHaveLength(0)
+  expect((await radarr.log(request)).commands).toHaveLength(0)
   await page
     .getByRole('button', { name: 'Confirm search', exact: true })
     .click()
   await expect(page.getByRole('status')).toContainText(
     'Search accepted for 1 film'
   )
-  const control = await (
-    await request.get('http://127.0.0.1:43211/control')
-  ).json()
+  const control = await radarr.log(request)
   expect(control.commands).toEqual([{ name: 'MoviesSearch', movieIds: [1] }])
   expect(
     control.requests.filter((p: string) => p.endsWith('/movie'))
@@ -126,9 +111,7 @@ test('shows connection failures and recovers on refresh', async ({
   page,
   request
 }, info) => {
-  await request.post('http://127.0.0.1:43211/control', {
-    data: { mode: 'unauthorized' }
-  })
+  await radarr.reset(request, 'unauthorized')
   await page.goto('/')
   await expect(page.getByRole('alert')).toContainText(
     'Radarr rejected the API key'
@@ -137,7 +120,7 @@ test('shows connection failures and recovers on refresh', async ({
     path: info.outputPath('connection-error.png'),
     fullPage: true
   })
-  await request.post('http://127.0.0.1:43211/control', { data: { mode: '' } })
+  await radarr.reset(request)
   await page.getByRole('button', { name: 'Refresh library' }).click()
   await expect(rows(page)).toHaveCount(3)
 })
@@ -147,21 +130,14 @@ test('rejects stale selections and reports failed searches without success', asy
 }, info) => {
   await page.goto('/')
   await page.getByLabel('Select Doodlebug', { exact: true }).check()
-  await request.post('http://127.0.0.1:43211/control', {
-    data: { mode: 'downloaded' }
-  })
+  await radarr.reset(request, 'downloaded')
   await page.getByRole('button', { name: 'Search selected in Radarr' }).click()
   await page
     .getByRole('button', { name: 'Confirm search', exact: true })
     .click()
   await expect(page.getByRole('alert')).toContainText('no longer missing')
-  expect(
-    (await (await request.get('http://127.0.0.1:43211/control')).json())
-      .commands
-  ).toHaveLength(0)
-  await request.post('http://127.0.0.1:43211/control', {
-    data: { mode: 'search-failed' }
-  })
+  expect((await radarr.log(request)).commands).toHaveLength(0)
+  await radarr.reset(request, 'search-failed')
   await page.getByRole('button', { name: 'Search selected in Radarr' }).click()
   await page
     .getByRole('button', { name: 'Confirm search', exact: true })
@@ -182,7 +158,7 @@ test('rejects cross-origin and invalid search submissions', async ({
   })
   expect(cross.status()).toBe(403)
   const invalid = await request.post('/api/search', {
-    headers: { Origin: 'http://127.0.0.1:43210' },
+    headers: { Origin: origin },
     data: { movieIds: [] }
   })
   expect(invalid.status()).toBe(400)
@@ -207,7 +183,7 @@ test('signed-out visitors are sent to sign-in and the API refuses them', async (
     ] as const) {
       const response = await context.request.fetch(path, {
         method,
-        headers: { Origin: 'http://127.0.0.1:43210' },
+        headers: { Origin: origin },
         data: method === 'POST' ? { movieIds: [1] } : undefined
       })
       expect(response.status()).toBe(401)
@@ -224,8 +200,7 @@ test('shows each film’s search and download progress, and keeps it after a ref
   page,
   request
 }, info) => {
-  const progress = (body: object) =>
-    request.post('http://127.0.0.1:43211/control', { data: { progress: body } })
+  const progress = (body: object) => radarr.progress(request, body)
   await page.goto('/')
   await page.getByLabel('Select Doodlebug', { exact: true }).check()
   await page.getByRole('button', { name: 'Search selected in Radarr' }).click()
@@ -267,9 +242,7 @@ test('says when a search found nothing and offers to pick the film again', async
   page,
   request
 }) => {
-  await request.post('http://127.0.0.1:43211/control', {
-    data: { progress: { commandStatus: 'completed' } }
-  })
+  await radarr.progress(request, { commandStatus: 'completed' })
   await page.goto('/')
   await page
     .getByLabel('Select Meshes of the Afternoon', { exact: true })
@@ -293,9 +266,7 @@ test('says when progress can’t be checked, without hiding the backlog', async 
   page,
   request
 }) => {
-  await request.post('http://127.0.0.1:43211/control', {
-    data: { mode: 'queue-failed' }
-  })
+  await radarr.reset(request, 'queue-failed')
   await page.goto('/')
   await expect(rows(page)).toHaveCount(3)
   await expect(
@@ -336,4 +307,163 @@ test('shows Radarr’s posters on the marquee and the reel, with a plain card wh
   expect(response.headers()['cache-control']).toBe('private, max-age=86400')
   expect((await page.request.get('/api/poster/3')).status()).toBe(404)
   expect((await page.request.get('/api/poster/nope')).status()).toBe(404)
+})
+
+test('cancelling the confirmation with the keyboard sends nothing and keeps the picks', async ({
+  page,
+  request
+}, info) => {
+  await page.goto('/')
+  await expect(rows(page)).toHaveCount(3)
+  // The sprocket rail is a checkbox button; Space picks the film.
+  const doodlebug = page.getByRole('checkbox', {
+    name: 'Select Doodlebug',
+    exact: true
+  })
+  await doodlebug.focus()
+  await page.keyboard.press('Space')
+  await expect(doodlebug).toBeChecked()
+  const ticket = page.getByRole('region', { name: 'Your ticket' })
+  await expect(ticket).toContainText('ADMIT 1')
+
+  const searchButton = page.getByRole('button', {
+    name: 'Search selected in Radarr'
+  })
+  const dialog = page.getByRole('alertdialog', { name: 'Search for 1 film?' })
+  await searchButton.focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
+  await page.screenshot({
+    path: info.outputPath('confirm-search.png'),
+    fullPage: true
+  })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  await searchButton.click()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  expect((await radarr.log(request)).commands).toEqual([])
+  await expect(doodlebug).toBeChecked()
+  await expect(ticket).toContainText('ADMIT 1')
+  await expect(page.getByRole('status')).toHaveCount(0)
+  expect(
+    await withDatabase((sql) => sql`SELECT 1 FROM search_request`)
+  ).toHaveLength(0)
+})
+
+test('the search API refuses oversized, malformed and overlapping submissions, and records one accepted search', async ({
+  request
+}) => {
+  const post = (data: unknown) =>
+    request.post('/api/search', {
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      data: typeof data === 'string' ? data : JSON.stringify(data)
+    })
+  for (const body of [
+    { movieIds: Array.from({ length: 21 }, (_, i) => i + 1) },
+    { movieIds: [1.5] },
+    { movieIds: ['1'] },
+    { movieIds: [0] },
+    {},
+    'not json'
+  ]) {
+    const response = await post(body)
+    expect(response.status(), JSON.stringify(body)).toBe(400)
+    expect(await response.json()).toEqual({
+      error: 'Select between 1 and 20 films to search.'
+    })
+  }
+  expect((await radarr.log(request)).commands).toEqual([])
+
+  // Hold the first search at Radarr; a second one must not get through.
+  await radarr.reset(request, 'slow-command')
+  const first = post({ movieIds: [1, 1] })
+  let second
+  try {
+    await expect.poll(async () => (await radarr.log(request)).waiting).toBe(1)
+    second = await post({ movieIds: [2] })
+  } finally {
+    // Never leave the first search hanging, even when an assertion fails.
+    await radarr.release(request)
+  }
+  const accepted = await first
+  expect(second.status()).toBe(409)
+  expect((await second.json()).error).toBe(
+    'Another search is being submitted. Wait before trying again.'
+  )
+  expect(accepted.status()).toBe(200)
+  // Duplicate ids are searched once.
+  expect(await accepted.json()).toMatchObject({ count: 1, commandId: 42 })
+  expect((await radarr.log(request)).commands).toEqual([
+    { name: 'MoviesSearch', movieIds: [1] }
+  ])
+
+  // The accepted search is stored for the signed-in member, and only it.
+  const stored = await withDatabase(
+    (sql) => sql`SELECT u.email, s.command_id, s.movie_ids
+      FROM search_request s JOIN auth_user u ON u.id = s.user_id`
+  )
+  expect(stored.map((row) => ({ ...row }))).toEqual([
+    {
+      email: process.env.E2E_USERNAME,
+      command_id: 42,
+      movie_ids: [1]
+    }
+  ])
+
+  // Once the first search has finished, the next one is accepted.
+  await radarr.reset(request)
+  expect((await post({ movieIds: [2] })).status()).toBe(200)
+})
+
+test('picks stop at twenty films per search', async ({
+  page,
+  request
+}, info) => {
+  await radarr.reset(request, 'many')
+  await page.goto('/')
+  // 3 from the default fixture plus 25 more, all known, monitored and available.
+  await expect(rows(page)).toHaveCount(28)
+  await page
+    .getByRole('button', { name: 'Select first 20', exact: true })
+    .click()
+  const ticket = page.getByRole('region', { name: 'Your ticket' })
+  await expect(ticket).toContainText('ADMIT 20')
+  await expect(reel(page).getByRole('checkbox', { checked: true })).toHaveCount(
+    20
+  )
+  // Shortest first: Doodlebug, Meshes and Reel Filler 01–18 are picked, so
+  // the 21st film can't be picked until one is put back.
+  const extra = page.getByRole('checkbox', {
+    name: 'Select Reel Filler 19',
+    exact: true
+  })
+  await expect(extra).not.toBeChecked()
+  await expect(extra).toBeDisabled()
+  await page.screenshot({
+    path: info.outputPath('twenty-picked.png'),
+    fullPage: true
+  })
+  await page
+    .getByRole('checkbox', { name: 'Select Doodlebug', exact: true })
+    .click()
+  await expect(ticket).toContainText('ADMIT 19')
+  await expect(extra).toBeEnabled()
+  await extra.click()
+  await expect(ticket).toContainText('ADMIT 20')
+
+  await page
+    .getByRole('button', { name: 'Clear selection', exact: true })
+    .click()
+  await expect(ticket).toHaveCount(0)
+  await expect(reel(page).getByRole('checkbox', { checked: true })).toHaveCount(
+    0
+  )
 })

@@ -6,7 +6,9 @@
 //    member and an outsider who is not on the allowlist. The random
 //    credentials exist only in this process and the Playwright child.
 // 3. Builds the app, then runs Playwright. playwright.config.ts starts the
-//    production server against the throwaway database on a free port.
+//    production server against the throwaway database, beside a fake Radarr,
+//    each on a free port. A full run then checks that no test failed, was
+//    skipped, needed a retry or went missing (e2e/verify-results.ts).
 // 4. Stops the cluster and deletes its directory, even on failure.
 //
 // No production data, accounts or secrets are used.
@@ -172,41 +174,50 @@ try {
   const [user, outsider] = await seedUsers(databaseUrl)
   if (process.env.E2E_SKIP_BUILD !== '1') run(BUILD)
 
-  // e2e/serve.ts runs the production server on 43210 beside a fake Radarr on 43211.
-  const port = 43210
+  // e2e/serve.ts runs the production server beside a fake Radarr, each on a
+  // free port, so parallel checkouts and other local services don't collide.
+  const port = await freePort()
+  let radarrPort = await freePort()
+  while (radarrPort === port) radarrPort = await freePort()
   const origin = `http://127.0.0.1:${port}`
+  const filters = process.argv.slice(2)
+  const env = {
+    ...process.env,
+    E2E_PORT: String(port),
+    E2E_RADARR_PORT: String(radarrPort),
+    E2E_BASE_URL: origin,
+    E2E_DATABASE_URL: databaseUrl,
+    E2E_USERNAME: user.email,
+    E2E_PASSWORD: user.password,
+    E2E_OUTSIDER_USERNAME: outsider.email,
+    E2E_OUTSIDER_PASSWORD: outsider.password,
+    // Production server settings for the throwaway environment. Email is
+    // never sent: the seeded user signs in with a password. Radarr is the
+    // fake in e2e/serve.ts, so nothing real is searched or downloaded.
+    NODE_ENV: 'test',
+    PORT: String(port),
+    DATABASE_URL: databaseUrl,
+    APP_ORIGIN: origin,
+    BETTER_AUTH_URL: origin,
+    BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+    BREVO_API_KEY: 'e2e-unused',
+    AUTH_EMAIL_FROM: 'e2e@example.test',
+    AUTH_ALLOWED_EMAILS: user.email
+  }
   const child = spawn(
     'bunx',
-    ['--no-install', 'playwright', 'test', ...process.argv.slice(2)],
-    {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        E2E_PORT: String(port),
-        E2E_BASE_URL: origin,
-        E2E_DATABASE_URL: databaseUrl,
-        E2E_USERNAME: user.email,
-        E2E_PASSWORD: user.password,
-        E2E_OUTSIDER_USERNAME: outsider.email,
-        E2E_OUTSIDER_PASSWORD: outsider.password,
-        // Production server settings for the throwaway environment. Email is
-        // never sent: the seeded user signs in with a password. Radarr is the
-        // fake in e2e/serve.ts, so nothing real is searched or downloaded.
-        NODE_ENV: 'test',
-        PORT: String(port),
-        DATABASE_URL: databaseUrl,
-        APP_ORIGIN: origin,
-        BETTER_AUTH_URL: origin,
-        BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
-        BREVO_API_KEY: 'e2e-unused',
-        AUTH_EMAIL_FROM: 'e2e@example.test',
-        AUTH_ALLOWED_EMAILS: user.email
-      }
-    }
+    ['--no-install', 'playwright', 'test', ...filters],
+    { stdio: 'inherit', env }
   )
   exitCode = await new Promise<number>((resolve) =>
     child.on('exit', (code) => resolve(code ?? 1))
   )
+  // A filtered run is a developer convenience; only a full run must prove
+  // that nothing was skipped, retried or silently dropped.
+  if (exitCode === 0 && !filters.length)
+    exitCode =
+      spawnSync('bun', ['e2e/verify-results.ts'], { stdio: 'inherit', env })
+        .status ?? 1
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
 } finally {

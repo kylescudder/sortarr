@@ -1,18 +1,25 @@
 import { defineConfig } from '@playwright/test'
 // Run through `bun run test:e2e`, which provisions a throwaway database and a
-// signed-in member before Playwright starts.
+// signed-in member, and picks free ports, before Playwright starts.
+// Without them (for example when an editor lists the tests) the config still
+// loads; e2e/serve.ts and e2e/setup.ts refuse to run.
+const baseURL = `http://127.0.0.1:${process.env.E2E_PORT ?? 0}`
 export default defineConfig({
   globalSetup: './e2e/setup.ts',
   testDir: './e2e',
   fullyParallel: false,
   workers: 1,
+  // A committed test.only would silently drop the rest of the suite.
+  forbidOnly: !!process.env.CI,
   reporter: [
     ['list'],
-    ['html', { outputFolder: 'state/e2e/playwright-report', open: 'never' }]
+    ['html', { outputFolder: 'state/e2e/playwright-report', open: 'never' }],
+    // Read by e2e/verify-results.ts after a full run.
+    ['json', { outputFile: 'state/e2e/results.json' }]
   ],
   outputDir: 'state/e2e/test-results',
   use: {
-    baseURL: 'http://127.0.0.1:43210',
+    baseURL,
     storageState: 'state/e2e/auth.json',
     screenshot: 'on',
     trace: 'retain-on-failure'
@@ -29,7 +36,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'bun e2e/serve.ts',
-    url: 'http://127.0.0.1:43210/api/health',
+    url: `${baseURL}/api/health`,
     reuseExistingServer: false
   }
 })
