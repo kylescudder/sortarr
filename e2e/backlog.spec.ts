@@ -423,7 +423,10 @@ test('the search API refuses oversized, malformed and overlapping submissions, a
   expect((await post({ movieIds: [2] })).status()).toBe(200)
 })
 
-test('picks stop at twenty films per search', async ({ page, request }) => {
+test('picks stop at twenty films per search', async ({
+  page,
+  request
+}, info) => {
   await radarr.reset(request, 'many')
   await page.goto('/')
   // 3 from the default fixture plus 25 more, all known, monitored and available.
@@ -444,6 +447,10 @@ test('picks stop at twenty films per search', async ({ page, request }) => {
   })
   await expect(extra).not.toBeChecked()
   await expect(extra).toBeDisabled()
+  await page.screenshot({
+    path: info.outputPath('twenty-picked.png'),
+    fullPage: true
+  })
   await page
     .getByRole('checkbox', { name: 'Select Doodlebug', exact: true })
     .click()
