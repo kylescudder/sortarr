@@ -18,7 +18,15 @@
 // No production data, accounts or secrets are used.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -183,6 +191,37 @@ async function seedUsers(databaseUrl: string) {
   return users
 }
 
+// Every file under a folder, with the contents of zips (traces) and of the
+// zip the HTML report embeds in index.html, for checking what CI uploads.
+function* filesWithin(dir: string): Generator<[string, Buffer]> {
+  if (!existsSync(dir)) return
+  const unzipped = (zip: string, file: string) => {
+    const result = spawnSync('unzip', ['-p', zip], { maxBuffer: 1 << 30 })
+    if (result.error || (result.status ?? 2) > 1)
+      throw new Error(`Could not open ${file} to check it for secrets`)
+    return result.stdout
+  }
+  for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+    const file = join(dir, name)
+    if (!statSync(file).isFile()) continue
+    const content = readFileSync(file)
+    yield [file, content]
+    if (file.endsWith('.zip')) yield [file, unzipped(file, file)]
+    if (file.endsWith('.html'))
+      for (const [, data] of content
+        .toString('latin1')
+        .matchAll(/data:application\/zip;base64,([A-Za-z0-9+/=]+)/g)) {
+        const zip = join(tmpdir(), `sortarr-e2e-${randomUUID()}.zip`)
+        writeFileSync(zip, Buffer.from(data, 'base64'))
+        try {
+          yield [file, unzipped(zip, file)]
+        } finally {
+          rmSync(zip, { force: true })
+        }
+      }
+  }
+}
+
 let exitCode = 1
 try {
   const databaseUrl = await throwawayDatabase()
@@ -270,6 +309,29 @@ try {
     console.error(
       'Sortarr sent the fake Brevo requests it does not expect:\n' +
         brevo.unexpected.join('\n')
+    )
+    exitCode = 1
+  }
+  // CI uploads the reports and test results. e2e/redact.ts keeps the run's
+  // secrets out of them; this checks it did. The six-digit codes are left
+  // out, as they could match any number, but they are redacted too.
+  const secrets = [
+    ...[user, outsider, ...emailMembers].map(({ password }) => password),
+    env.BETTER_AUTH_SECRET,
+    brevo.apiKey,
+    ...brevo.sent.flatMap(({ text }) =>
+      (text.match(/https?:\/\/\S+/g) ?? []).flatMap(
+        (link) => new URL(link).searchParams.get('token') ?? []
+      )
+    )
+  ]
+  const leaks = new Set<string>()
+  for (const [file, content] of filesWithin('state/e2e'))
+    if (secrets.some((secret) => content.includes(secret))) leaks.add(file)
+  if (leaks.size) {
+    console.error(
+      'These test outputs contain a password, key or sign-in link:\n' +
+        [...leaks].join('\n')
     )
     exitCode = 1
   }

@@ -6,6 +6,7 @@
 //
 // Test-only control endpoint (not part of Sortarr):
 //   GET  /control?to=<address>  the messages sent to that address
+//   GET  /control                every message sent (e2e/redact.ts)
 //   POST /control {fail: true}   refuse every email until {fail: false}
 
 export interface SentEmail {
@@ -44,7 +45,9 @@ export function startFakeBrevo({
         }
         const to = url.searchParams.get('to')?.toLowerCase()
         return Response.json({
-          messages: sent.filter((message) => message.to === to)
+          messages: url.searchParams.has('to')
+            ? sent.filter((message) => message.to === to)
+            : sent
         })
       }
       if (url.pathname !== '/v3/smtp/email')
@@ -82,6 +85,7 @@ export function startFakeBrevo({
     url: `http://127.0.0.1:${server.port}/v3`,
     apiKey,
     server,
+    sent,
     unexpected
   }
 }
