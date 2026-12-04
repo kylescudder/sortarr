@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
-import { origin } from './fixtures'
+import { formReady, origin } from './fixtures'
 
 // Signing in types the throwaway member's password, so keep it out of traces.
 test.use({ trace: 'off' })
@@ -23,6 +23,7 @@ test('a member stays signed in across tabs and reloads, and signing out ends the
   try {
     const page = await context.newPage()
     await page.goto('/auth/sign-in?redirectTo=%2F')
+    await formReady(page)
     await page.locator('#email').fill(process.env.E2E_USERNAME!)
     await page.locator('#password').fill(process.env.E2E_PASSWORD!)
     await page.getByRole('button', { name: 'Sign In', exact: true }).click()

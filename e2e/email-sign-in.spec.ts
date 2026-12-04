@@ -1,11 +1,5 @@
-import {
-  test,
-  expect,
-  type Browser,
-  type Page,
-  type TestInfo
-} from '@playwright/test'
-import { emailUsers, mail, origin, withDatabase } from './fixtures'
+import { test, expect, type Browser, type TestInfo } from '@playwright/test'
+import { emailUsers, formReady, mail, origin, withDatabase } from './fixtures'
 
 // Sign-in by emailed code and by emailed link, end to end: the real form,
 // Better Auth and the production server, with Brevo replaced by the fake in
@@ -28,11 +22,6 @@ async function signedOut(browser: Browser, info: TestInfo, host: number) {
     extraHTTPHeaders: { 'cf-connecting-ip': `192.0.2.${host + project}` }
   })
 }
-// The forms are rendered on the server and only take typing once React has
-// hydrated them; hydration clears anything typed before. A slow browser shows
-// this, so wait for each freshly loaded form to finish loading first.
-const formReady = (page: Page) => page.waitForLoadState('networkidle')
-
 const sessionCookies = async (context: Awaited<ReturnType<typeof signedOut>>) =>
   (await context.cookies())
     .map((cookie) => cookie.name)

@@ -11,6 +11,8 @@ export default async function setup(config: FullConfig) {
   try {
     const page = await browser.newPage()
     await page.goto(baseURL + '/auth/sign-in?redirectTo=%2Fprofile')
+    // Typing before React hydrates the form is lost (see e2e/fixtures.ts).
+    await page.waitForLoadState('networkidle')
     await page.locator('#email').fill(process.env.E2E_USERNAME)
     await page.locator('#password').fill(process.env.E2E_PASSWORD)
     await page.getByRole('button', { name: 'Sign In', exact: true }).click()

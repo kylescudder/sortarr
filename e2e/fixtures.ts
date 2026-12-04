@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext } from '@playwright/test'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import postgres from 'postgres'
 
 // Ports are chosen by e2e/run.ts, so read them rather than assuming any.
@@ -80,3 +80,9 @@ export function emailUsers(project: string) {
   if (!users) throw new Error('E2E_EMAIL_USERS is set by bun run test:e2e.')
   return users as { member: string; invited: string; undelivered: string }
 }
+
+// The sign-in forms are rendered on the server and only take typing once
+// React has hydrated them; hydration clears anything typed before. A slow
+// browser (WebKit in CI) shows this, so wait for the page to finish loading
+// its scripts and first requests before typing into a freshly loaded form.
+export const formReady = (page: Page) => page.waitForLoadState('networkidle')
