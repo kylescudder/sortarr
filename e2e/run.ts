@@ -348,7 +348,9 @@ try {
       spawnSync('bun', ['e2e/verify-results.ts'], { stdio: 'inherit', env })
         .status ?? 1
 } catch (error) {
+  // Also after Playwright passed: an unfinished secret check is a failure.
   console.error(error instanceof Error ? error.message : error)
+  exitCode = 1
 } finally {
   await teardown()
 }
