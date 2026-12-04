@@ -15,6 +15,7 @@ import * as schema from './auth-schema'
 import {
   releaseEmailDelivery,
   reserveEmailDelivery,
+  type EmailReservation,
   type LinkEmailKind
 } from './auth-email'
 import { isAllowedEmail, isVerifiedMember } from './auth-policy'
@@ -46,6 +47,8 @@ const UNSENT = 'The sign-in email could not be sent. Please try again later.'
 // the member would wait for an email that never comes. Each send records its
 // failure here, for the after hook to answer 503 as the magic-link route does.
 const emailUnsent = defineRequestState(() => false)
+// The email allowance this request reserved, given back if the send fails.
+const emailReservation = defineRequestState<EmailReservation | null>(() => null)
 
 export type AuthSettings = {
   baseURL: string
@@ -76,14 +79,25 @@ export function createSortarrAuth(
   }
 ): SortarrAuth {
   const origin = new URL(settings.baseURL).origin
+  async function reserve(email: string) {
+    const reservation = await reserveEmailDelivery(
+      database,
+      email,
+      settings.dailyEmailLimit
+    )
+    await emailReservation.set(reservation)
+    return reservation !== null
+  }
   // A failed send gives back the address's email allowance, so the member can
   // try again at once rather than wait out a cooldown for an email never sent.
-  async function deliver(email: string, send: () => Promise<void>) {
+  async function deliver(send: () => Promise<void>) {
     try {
       await send()
     } catch (error) {
       await emailUnsent.set(true)
-      await releaseEmailDelivery(database, email)
+      const reservation = await emailReservation.get()
+      await emailReservation.set(null)
+      if (reservation) await releaseEmailDelivery(database, reservation)
       throw error instanceof APIError
         ? error
         : new APIError('SERVICE_UNAVAILABLE', { message: UNSENT })
@@ -129,9 +143,7 @@ export function createSortarrAuth(
       revokeSessionsOnPasswordReset: true,
       async sendResetPassword({ user, url }) {
         if (!isAllowedEmail(user.email, settings.allowedEmails)) return
-        await deliver(user.email, () =>
-          sendLink(user.email, 'reset-password', url)
-        )
+        await deliver(() => sendLink(user.email, 'reset-password', url))
       }
     },
     user: {
@@ -222,14 +234,7 @@ export function createSortarrAuth(
           if (!isAllowedEmail(email, settings.allowedEmails))
             return ctx.json({ success: true })
           ctx.body.email = email
-          if (
-            !(await reserveEmailDelivery(
-              database,
-              email,
-              settings.dailyEmailLimit
-            ))
-          )
-            return ctx.json({ success: true })
+          if (!(await reserve(email))) return ctx.json({ success: true })
         }
         if (
           ctx.path === '/sign-in/magic-link' ||
@@ -265,14 +270,7 @@ export function createSortarrAuth(
           if (!isAllowedEmail(email, settings.allowedEmails))
             return ctx.json({ status: true })
           ctx.body.email = email
-          if (
-            !(await reserveEmailDelivery(
-              database,
-              email,
-              settings.dailyEmailLimit
-            ))
-          )
-            return ctx.json({ status: true })
+          if (!(await reserve(email))) return ctx.json({ status: true })
         }
         if (
           ctx.path.startsWith('/passkey/') &&
@@ -349,7 +347,7 @@ export function createSortarrAuth(
             throw new APIError('FORBIDDEN', {
               message: 'Unsupported sign-in request'
             })
-          await deliver(email, () => sendOTP(email, otp))
+          await deliver(() => sendOTP(email, otp))
         }
       }),
       magicLink({
@@ -360,7 +358,7 @@ export function createSortarrAuth(
             throw new APIError('FORBIDDEN', {
               message: 'Unsupported sign-in request'
             })
-          await deliver(email, () => sendLink(email, 'magic-link', url))
+          await deliver(() => sendLink(email, 'magic-link', url))
         }
       }),
       passkey({

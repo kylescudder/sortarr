@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { inArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { APIError } from 'better-auth/api'
 import type { db } from './db'
 import { authEmailLimit } from './auth-schema'
@@ -21,16 +21,20 @@ const limitKeys = (email: string) => {
 // budget. Reserve before Better Auth rotates the OTP, preserving the previous
 // code when an impatient resend is refused. Do not hold a DB slot during SMTP.
 //
-// Returns false when this recipient is throttled. Callers must then answer with
+// Returns null when this recipient is throttled, or else the windows it
+// counted in, for releaseEmailDelivery if the email then can't be sent.
+// Callers must then answer with
 // the same generic success as an address that gets no mail, so the response
 // never reveals who is allowlisted; the earlier code or link stays valid. Only
 // the app-wide budget refuses with an error, and nothing is charged for a
 // throttled recipient (the transaction rolls back).
+export type EmailReservation = { key: string; windowStartedAt: Date }[]
+
 export async function reserveEmailDelivery(
   database: typeof db,
   email: string,
   dailyLimit: number
-) {
+): Promise<EmailReservation | null> {
   const [day, hour, minute] = limitKeys(email)
   const now = new Date()
   const limits = [
@@ -38,6 +42,7 @@ export async function reserveEmailDelivery(
     { key: hour, seconds: 3600, max: 5 },
     { key: minute, seconds: 60, max: 1 }
   ]
+  const reservation: EmailReservation = []
   try {
     await database.transaction(async (transaction) => {
       for (const limit of limits) {
@@ -53,29 +58,43 @@ export async function reserveEmailDelivery(
             },
             setWhere: sql`${expired} OR ${authEmailLimit.count} < ${limit.max}`
           })
-          .returning({ count: authEmailLimit.count })
+          .returning({ windowStartedAt: authEmailLimit.windowStartedAt })
         if (!reserved) {
           if (limit.key !== 'global:day') throw new RecipientThrottled()
           throw new APIError('TOO_MANY_REQUESTS', {
             message: 'Please wait before requesting another sign-in email.'
           })
         }
+        reservation.push({ key: limit.key, ...reserved })
       }
     })
   } catch (error) {
-    if (error instanceof RecipientThrottled) return false
+    if (error instanceof RecipientThrottled) return null
     throw error
   }
-  return true
+  return reservation
 }
 
 // Gives back a reservation whose email was never sent, so a member can ask
-// again straight away instead of waiting out a cooldown for nothing.
-export async function releaseEmailDelivery(database: typeof db, email: string) {
-  await database
-    .update(authEmailLimit)
-    .set({ count: sql`GREATEST(${authEmailLimit.count} - 1, 0)` })
-    .where(inArray(authEmailLimit.key, limitKeys(email)))
+// again straight away instead of waiting out a cooldown for nothing. Only in
+// the windows it counted in: if one has since restarted, its count belongs to
+// later emails, and taking one off would let the budget be exceeded.
+export async function releaseEmailDelivery(
+  database: typeof db,
+  reservation: EmailReservation
+) {
+  await database.transaction(async (transaction) => {
+    for (const { key, windowStartedAt } of reservation)
+      await transaction
+        .update(authEmailLimit)
+        .set({ count: sql`GREATEST(${authEmailLimit.count} - 1, 0)` })
+        .where(
+          and(
+            eq(authEmailLimit.key, key),
+            eq(authEmailLimit.windowStartedAt, windowStartedAt)
+          )
+        )
+  })
 }
 
 type MailConfig = { apiUrl: string; apiKey: string; from: string }

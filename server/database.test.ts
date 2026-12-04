@@ -1378,6 +1378,32 @@ test('passkeys enroll after verified sign-in and enforce RP, origin, verificatio
   assert.equal((await owner`SELECT id FROM auth_passkey`).length, 0)
 })
 
+test("a failed send gives back only its own allowance, never a newer window's", async () => {
+  await owner`DELETE FROM auth_email_limit`
+  const { db } = await import('../src/server/db')
+  const { reserveEmailDelivery, releaseEmailDelivery } =
+    await import('../src/server/auth-email')
+  const first = await reserveEmailDelivery(db, 'member@example.com', 40)
+  assert.ok(first)
+  // The day's window ends while that email is still being sent, and another
+  // member's email starts the new day's count.
+  await owner`UPDATE auth_email_limit
+    SET window_started_at = window_started_at - interval '2 days'
+    WHERE key = 'global:day'`
+  assert.ok(await reserveEmailDelivery(db, 'second@example.com', 40))
+  // The first email then fails. Its own address gets its allowance back, but
+  // the new day still counts the second email.
+  await releaseEmailDelivery(db, first)
+  const counts = await owner`SELECT key, count FROM auth_email_limit`
+  const count = (key: string) =>
+    counts
+      .filter((row) => row.key === key || row.key.endsWith(key))
+      .map((row) => row.count)
+  assert.deepEqual(count('global:day'), [1])
+  assert.deepEqual(count(':minute').sort(), [0, 1])
+  assert.deepEqual(count(':hour').sort(), [0, 1])
+})
+
 test('a mail outage tells members their email was not sent and lets them retry at once; unused auth surfaces stay disabled', async () => {
   const fixture = await authFixture()
   // An account, so a password reset has someone to email.
