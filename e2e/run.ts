@@ -2,7 +2,8 @@
 //
 // 1. Starts a throwaway Postgres cluster (initdb in a temp dir, free port),
 //    unless E2E_DATABASE_URL already names a disposable local database.
-// 2. Migrates it and seeds a throwaway, verified password user. The random
+// 2. Migrates it and seeds throwaway, verified password users: an allowlisted
+//    member and an outsider who is not on the allowlist. The random
 //    credentials exist only in this process and the Playwright child.
 // 3. Builds the app, then runs Playwright. playwright.config.ts starts the
 //    production server against the throwaway database on a free port.
@@ -134,10 +135,14 @@ async function throwawayDatabase() {
   return `postgres://postgres@127.0.0.1:${port}/${DATABASE_NAME}`
 }
 
-async function seedUser(databaseUrl: string) {
-  const email = `e2e-${randomUUID()}@example.test`
-  const password = randomBytes(24).toString('base64url')
-  const userId = randomUUID()
+async function seedUsers(databaseUrl: string) {
+  // The member is allowlisted. The outsider is a verified account whose
+  // address is not on the allowlist, as after access is removed.
+  const users = ['E2E Tester', 'Former Member'].map((name) => ({
+    name,
+    email: `e2e-${randomUUID()}@example.test`,
+    password: randomBytes(24).toString('base64url')
+  }))
   const sql = postgres(databaseUrl, {
     max: 1,
     connect_timeout: 2,
@@ -147,21 +152,24 @@ async function seedUser(databaseUrl: string) {
     // Reused disposable databases must start a new run's auth budget.
     // Rate limits remain enabled and accumulate normally within the run.
     await sql`TRUNCATE auth_rate_limit`
-    await sql`INSERT INTO auth_user (id, name, email, email_verified)
-      VALUES (${userId}, 'E2E Tester', ${email}, true)`
-    await sql`INSERT INTO auth_account (id, account_id, provider_id, user_id, password)
-      VALUES (${randomUUID()}, ${userId}, 'credential', ${userId}, ${await hashPassword(password)})`
+    for (const { name, email, password } of users) {
+      const userId = randomUUID()
+      await sql`INSERT INTO auth_user (id, name, email, email_verified)
+        VALUES (${userId}, ${name}, ${email}, true)`
+      await sql`INSERT INTO auth_account (id, account_id, provider_id, user_id, password)
+        VALUES (${randomUUID()}, ${userId}, 'credential', ${userId}, ${await hashPassword(password)})`
+    }
   } finally {
     await sql.end()
   }
-  return { email, password }
+  return users
 }
 
 let exitCode = 1
 try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })
-  const user = await seedUser(databaseUrl)
+  const [user, outsider] = await seedUsers(databaseUrl)
   if (process.env.E2E_SKIP_BUILD !== '1') run(BUILD)
 
   // e2e/serve.ts runs the production server on 43210 beside a fake Radarr on 43211.
@@ -179,6 +187,8 @@ try {
         E2E_DATABASE_URL: databaseUrl,
         E2E_USERNAME: user.email,
         E2E_PASSWORD: user.password,
+        E2E_OUTSIDER_USERNAME: outsider.email,
+        E2E_OUTSIDER_PASSWORD: outsider.password,
         // Production server settings for the throwaway environment. Email is
         // never sent: the seeded user signs in with a password. Radarr is the
         // fake in e2e/serve.ts, so nothing real is searched or downloaded.
