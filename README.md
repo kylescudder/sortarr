@@ -55,6 +55,12 @@ The fake Radarr (`e2e/serve.ts`) answers only the calls Sortarr makes, with
 the method, query and body Radarr expects, and pages its queue ten at a time
 as Radarr does. Any other request fails the run, even if every test passed.
 
+Each journey runs in three projects: desktop and phone-sized Chromium, and
+`iphone`, which is WebKit (Safari's engine) with an iPhone 15's screen, touch
+and user agent. Install both browsers once with
+`bunx playwright install chromium webkit`. WebKit is close to iOS Safari but
+is not Safari on an iPhone.
+
 ## Database
 
 Drizzle owns the schema (`src/server/schema.ts`): Better Auth's `auth_*`

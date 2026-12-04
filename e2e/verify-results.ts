@@ -2,8 +2,9 @@
 // were skipped or needed a retry. Raise MINIMUM_TESTS when adding journeys.
 import { readFile } from 'node:fs/promises'
 
-// Every test runs once in the desktop project and once in the mobile one.
-const MINIMUM_TESTS = 52
+// Every test runs in the desktop, mobile and iphone projects, except the
+// passkey test, which runs in Chromium only.
+const MINIMUM_TESTS = 77
 const { stats } = JSON.parse(
   await readFile('state/e2e/results.json', 'utf8')
 ) as {

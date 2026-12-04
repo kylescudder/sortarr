@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { formReady } from './fixtures'
 
 // The sign-in steps type the throwaway member's password, so keep them out of
 // traces. The final screenshot is taken after the form has gone.
@@ -74,6 +75,7 @@ test('an address that is no longer allowed cannot sign in, even with the right p
   try {
     const page = await context.newPage()
     await page.goto('/auth/sign-in?redirectTo=%2Fprofile')
+    await formReady(page)
     await page.locator('#email').fill(process.env.E2E_OUTSIDER_USERNAME!)
     await page.locator('#password').fill(process.env.E2E_OUTSIDER_PASSWORD!)
     await page.getByRole('button', { name: 'Sign In', exact: true }).click()
