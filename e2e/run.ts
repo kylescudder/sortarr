@@ -21,10 +21,10 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync
 } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -203,20 +203,26 @@ function* filesWithin(dir: string): Generator<[string, Buffer]> {
   }
   for (const name of readdirSync(dir, { recursive: true }) as string[]) {
     const file = join(dir, name)
-    if (!statSync(file).isFile()) continue
-    const content = readFileSync(file)
+    let content: Buffer
+    try {
+      content = readFileSync(file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EISDIR') continue
+      throw error
+    }
     yield [file, content]
     if (file.endsWith('.zip')) yield [file, unzipped(file, file)]
     if (file.endsWith('.html'))
       for (const [, data] of content
         .toString('latin1')
         .matchAll(/data:application\/zip;base64,([A-Za-z0-9+/=]+)/g)) {
-        const zip = join(tmpdir(), `sortarr-e2e-${randomUUID()}.zip`)
-        writeFileSync(zip, Buffer.from(data, 'base64'))
+        const folder = mkdtempSync(join(tmpdir(), 'sortarr-e2e-'))
+        const zip = join(folder, 'report.zip')
         try {
+          writeFileSync(zip, Buffer.from(data, 'base64'))
           yield [file, unzipped(zip, file)]
         } finally {
-          rmSync(zip, { force: true })
+          rmSync(folder, { recursive: true, force: true })
         }
       }
   }
