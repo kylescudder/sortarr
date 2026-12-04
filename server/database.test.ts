@@ -547,6 +547,7 @@ async function authFixture(dailyEmailLimit = 40, failMail = false) {
   const { createSortarrAuth } = await import('../src/server/auth-factory')
   const sent = new Map<string, string>()
   const links: { email: string; kind: string; url: string }[] = []
+  const mail = { failing: failMail }
   const settings = {
     baseURL: authOrigin,
     secret: process.env.BETTER_AUTH_SECRET!,
@@ -557,11 +558,11 @@ async function authFixture(dailyEmailLimit = 40, failMail = false) {
     db,
     settings,
     async (email, otp) => {
-      if (failMail) throw new Error('Simulated mail outage')
+      if (mail.failing) throw new Error('Simulated mail outage')
       sent.set(email, otp)
     },
     async (email, kind, url) => {
-      if (failMail) throw new Error('Simulated mail outage')
+      if (mail.failing) throw new Error('Simulated mail outage')
       links.push({ email, kind, url })
     }
   )
@@ -586,7 +587,7 @@ async function authFixture(dailyEmailLimit = 40, failMail = false) {
       })
     )
   }
-  return { auth, request, sent, links, settings, db }
+  return { auth, request, sent, links, mail, settings, db }
 }
 
 function mergeCookies(response: Response, prior = '') {
@@ -1377,20 +1378,54 @@ test('passkeys enroll after verified sign-in and enforce RP, origin, verificatio
   assert.equal((await owner`SELECT id FROM auth_passkey`).length, 0)
 })
 
-test('mail failure keeps the generic answer; unused auth surfaces stay disabled', async () => {
-  const fixture = await authFixture(40, true)
-  // Better Auth deliberately keeps the send response generic even if the
-  // delivery callback fails.
-  assert.equal(
-    (
-      await fixture.request('/email-otp/send-verification-otp', {
-        email: 'member@example.com',
-        type: 'sign-in'
-      })
-    ).status,
-    200
-  )
+test('a mail outage tells members their email was not sent and lets them retry at once; unused auth surfaces stay disabled', async () => {
+  const fixture = await authFixture()
+  // An account, so a password reset has someone to email.
+  await signInFixture(fixture)
+  await owner`DELETE FROM auth_email_limit`
+  fixture.sent.clear()
+  fixture.mail.failing = true
+
+  // Every kind of sign-in email says it was not sent, rather than leaving the
+  // member waiting for it. Each attempt gives back the address's allowance,
+  // so the second and third are not silently skipped as too soon.
+  const member = 'member@example.com'
+  for (const [path, body] of [
+    ['/email-otp/send-verification-otp', { email: member, type: 'sign-in' }],
+    ['/sign-in/magic-link', { email: member, callbackURL: '/' }],
+    ['/request-password-reset', { email: member, redirectTo: '/' }]
+  ] as const) {
+    const response = await fixture.request(path, body)
+    assert.equal(response.status, 503, path)
+    assert.equal(
+      (await response.json()).message,
+      'The sign-in email could not be sent. Please try again later.',
+      path
+    )
+  }
+  // An address that is not allowed in never reaches the mailer, so it still
+  // gets the generic answer.
+  const outsider = await fixture.request('/sign-in/magic-link', {
+    email: 'stranger@example.com',
+    callbackURL: '/'
+  })
+  assert.equal(outsider.status, 200)
+  assert.deepEqual(await outsider.json(), { status: true })
   assert.equal(fixture.sent.size, 0)
+  assert.equal(fixture.links.length, 0)
+  assert.deepEqual(
+    (await owner`SELECT count FROM auth_email_limit`).map((row) => row.count),
+    [0, 0, 0]
+  )
+
+  // Once mail is back, the member can ask again straight away.
+  fixture.mail.failing = false
+  const retry = await fixture.request('/email-otp/send-verification-otp', {
+    email: member,
+    type: 'sign-in'
+  })
+  assert.equal(retry.status, 200)
+  assert.match(fixture.sent.get(member) ?? '', /^\d{6}$/)
   for (const path of ['/email-otp/get-verification-otp', '/sign-up/email'])
     assert.equal(
       (

@@ -1,10 +1,21 @@
 import { createHash } from 'node:crypto'
-import { sql } from 'drizzle-orm'
+import { inArray, sql } from 'drizzle-orm'
 import { APIError } from 'better-auth/api'
 import type { db } from './db'
 import { authEmailLimit } from './auth-schema'
 
 class RecipientThrottled extends Error {}
+
+const limitKeys = (email: string) => {
+  const recipient = createHash('sha256')
+    .update(email.trim().toLowerCase())
+    .digest('hex')
+  return [
+    'global:day',
+    `recipient:${recipient}:hour`,
+    `recipient:${recipient}:minute`
+  ]
+}
 
 // Persistent, atomic per-recipient cooldown/hour limits and per-app delivery
 // budget. Reserve before Better Auth rotates the OTP, preserving the previous
@@ -20,14 +31,12 @@ export async function reserveEmailDelivery(
   email: string,
   dailyLimit: number
 ) {
-  const recipient = createHash('sha256')
-    .update(email.trim().toLowerCase())
-    .digest('hex')
+  const [day, hour, minute] = limitKeys(email)
   const now = new Date()
   const limits = [
-    { key: 'global:day', seconds: 86400, max: dailyLimit },
-    { key: `recipient:${recipient}:hour`, seconds: 3600, max: 5 },
-    { key: `recipient:${recipient}:minute`, seconds: 60, max: 1 }
+    { key: day, seconds: 86400, max: dailyLimit },
+    { key: hour, seconds: 3600, max: 5 },
+    { key: minute, seconds: 60, max: 1 }
   ]
   try {
     await database.transaction(async (transaction) => {
@@ -58,6 +67,15 @@ export async function reserveEmailDelivery(
     throw error
   }
   return true
+}
+
+// Gives back a reservation whose email was never sent, so a member can ask
+// again straight away instead of waiting out a cooldown for nothing.
+export async function releaseEmailDelivery(database: typeof db, email: string) {
+  await database
+    .update(authEmailLimit)
+    .set({ count: sql`GREATEST(${authEmailLimit.count} - 1, 0)` })
+    .where(inArray(authEmailLimit.key, limitKeys(email)))
 }
 
 type MailConfig = { apiUrl: string; apiKey: string; from: string }
