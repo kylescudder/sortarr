@@ -4,7 +4,9 @@ const appPort = Number(process.env.E2E_PORT)
 const radarrPort = Number(process.env.E2E_RADARR_PORT)
 if (!appPort || !radarrPort)
   throw new Error('E2E_PORT and E2E_RADARR_PORT are set by bun run test:e2e.')
-const origin = `http://127.0.0.1:${appPort}`
+// localhost, not 127.0.0.1: WebAuthn refuses IP addresses as relying-party
+// IDs, and the passkey test needs one. The server still binds 127.0.0.1.
+const origin = `http://localhost:${appPort}`
 const movies = [
   {
     id: 1,

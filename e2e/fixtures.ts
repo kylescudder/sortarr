@@ -3,7 +3,8 @@ import postgres from 'postgres'
 
 // Ports are chosen by e2e/run.ts, so read them rather than assuming any.
 // (e2e/serve.ts refuses to start without them.)
-export const origin = `http://127.0.0.1:${process.env.E2E_PORT}`
+// The app's origin, as the browser sees it (localhost: see e2e/serve.ts).
+export const origin = `http://localhost:${process.env.E2E_PORT}`
 const radarrPort = process.env.E2E_RADARR_PORT
 // The fake Radarr's test-only control endpoint (e2e/serve.ts). It is part of
 // the stand-in, not of Sortarr.
