@@ -41,7 +41,8 @@ if (passed < MINIMUM_TESTS)
 // Playwright's e2e/ folder. A test file anywhere else would never run.
 const runnable = [
   /^tests\/.+\.test\.tsx?$/,
-  /^(server|client)\/[^/]+\.test\.tsx?$/,
+  // .ts only: package.json runs ./server/*.test.ts and ./client/*.test.ts.
+  /^(server|client)\/[^/]+\.test\.ts$/,
   /^e2e\/.+\.spec\.ts$/
 ]
 const listed = spawnSync(
