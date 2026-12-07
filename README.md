@@ -41,6 +41,12 @@ bun run build
 bun run test:e2e   # provisions its own throwaway Postgres and member
 ```
 
+`test` runs the unit and database tests in three Bun runs, then
+`tests/verify-results.ts` reads their results. It fails if any test failed or
+was skipped, if fewer than its `MINIMUM_TESTS` passed (raise it when adding
+tests), or if a test file sits where no runner looks: Bun runs `tests/` and
+the top level of `server/` and `client/`, and Playwright runs `e2e/`.
+
 `test:e2e` starts a throwaway Postgres (or uses `E2E_DATABASE_URL`), seeds a
 verified member with a random password, then runs Playwright against the
 production build and a fake Radarr, each on a free port. Sign-in emails go to
