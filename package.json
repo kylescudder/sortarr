@@ -9,7 +9,7 @@
     "build": "bunx --bun vite build",
     "start": "bun server/production.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests && bun test ./server/*.test.ts && bun test ./client/*.test.ts",
+    "test": "rm -rf state/unit && mkdir -p state/unit && bun test tests --reporter=junit --reporter-outfile=state/unit/tests.xml && bun test ./server/*.test.ts --reporter=junit --reporter-outfile=state/unit/server.xml && bun test ./client/*.test.ts --reporter=junit --reporter-outfile=state/unit/client.xml && bun tests/verify-results.ts",
     "test:e2e": "bun e2e/run.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
