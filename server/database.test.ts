@@ -1386,10 +1386,16 @@ test("a failed send gives back only its own allowance, never a newer window's", 
   const first = await reserveEmailDelivery(db, 'member@example.com', 40)
   assert.ok(first)
   // The day's window ends while that email is still being sent, and another
-  // member's email starts the new day's count.
-  await owner`UPDATE auth_email_limit
+  // member's email starts the new day's count. The first email's window is
+  // moved back two days in the table and in its reservation alike, so the
+  // two windows differ by days, as they would in use, not by the
+  // milliseconds between the two calls (which can be none at all).
+  const [moved] = await owner`UPDATE auth_email_limit
     SET window_started_at = window_started_at - interval '2 days'
-    WHERE key = 'global:day'`
+    WHERE key = 'global:day'
+    RETURNING window_started_at`
+  first.find((window) => window.key === 'global:day')!.windowStartedAt =
+    moved.window_started_at
   assert.ok(await reserveEmailDelivery(db, 'second@example.com', 40))
   // The first email then fails. Its own address gets its allowance back, but
   // the new day still counts the second email.
