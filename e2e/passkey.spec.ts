@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { withDatabase } from './fixtures'
 
 // The steps type the throwaway member's password, so keep them out of traces.
 test.use({ trace: 'off' })
@@ -86,8 +87,13 @@ test('a member adds a passkey, signs out and signs back in with it', async ({
     await expect(page.getByText('Sign in to Sortarr')).toBeVisible()
 
     // No email or password: the passkey alone signs the member back in.
-    await authenticator.present(true)
+    // Click first, with presence still off. With presence on, the authenticator
+    // answers the page's pending passkey autofill at once, and the page could
+    // sign in and leave before the click landed, which then waited out the
+    // test's timeout (about 1 run in 12 after the email tests). The button's
+    // own request replaces the autofill one and waits for presence.
     await page.getByRole('button', { name: 'Continue with Passkey' }).click()
+    await authenticator.present(true)
     await expect(page).toHaveURL(/\/$/)
     await expect(
       page.getByRole('list', { name: 'Missing films' })
@@ -107,6 +113,12 @@ test('a member adds a passkey, signs out and signs back in with it', async ({
     await expect(confirm).toHaveCount(0)
     await expect(page.getByText('No passkeys')).toBeVisible()
   } finally {
-    await context.close()
+    // If a step failed, the passkey is still there. Remove it, so the next
+    // project's run starts from "No passkeys". Then close without letting a
+    // close error (after a timeout) hide the step that failed.
+    await withDatabase(
+      (sql) => sql`DELETE FROM auth_passkey WHERE name = ${name}`
+    )
+    await context.close().catch(() => {})
   }
 })
