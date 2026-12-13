@@ -1,6 +1,7 @@
 import { createRootRoute, redirect } from '@tanstack/react-router'
 import { getViewer } from '@/lib/viewer'
 import styles from '@/styles.css?url'
+import { NotFoundPage } from '../views/NotFoundPage'
 import { RootComponent, RootDocument } from '../views/RootLayout'
 
 export const Route = createRootRoute({
@@ -47,5 +48,6 @@ export const Route = createRootRoute({
     ]
   }),
   component: RootComponent,
+  notFoundComponent: NotFoundPage,
   shellComponent: RootDocument
 })
