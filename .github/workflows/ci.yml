@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
+    name: Check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -50,7 +51,7 @@ jobs:
         run: docker build --build-arg SORTARR_REVISION="$GITHUB_SHA" -t sortarr:ci .
 
   e2e:
-    name: E2E tests
+    name: E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
