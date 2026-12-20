@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { withDatabase } from './fixtures'
 
 // The steps type the throwaway member's password, so keep them out of traces.
 test.use({ trace: 'off' })
@@ -52,9 +53,28 @@ test('a member adds a passkey, signs out and signs back in with it', async ({
       .map((c) => c.name)
       .filter((name) => name.includes('session_token'))
   const name = `E2E ${info.project.name} passkey`
+  let passed = false
   try {
     const page = await context.newPage()
     const authenticator = await addVirtualAuthenticator(page)
+    // Presence comes back on only when the page asks for a passkey other than
+    // by autofill (the button's request), just before that request reaches
+    // the authenticator. @simplewebauthn aborts the pending autofill request
+    // first, so the authenticator answers the button and nothing else. A
+    // request already waiting when presence comes on is never answered.
+    await page.exposeFunction('beforePasskeyRequest', async () => {
+      await authenticator.present(true)
+    })
+    await page.addInitScript(() => {
+      const get = navigator.credentials.get.bind(navigator.credentials)
+      navigator.credentials.get = async (options) => {
+        if (options?.publicKey && options.mediation !== 'conditional')
+          await (
+            window as unknown as { beforePasskeyRequest: () => Promise<void> }
+          ).beforePasskeyRequest()
+        return get(options)
+      }
+    })
 
     await page.goto('/auth/sign-in?redirectTo=%2Fprofile')
     await page.locator('#email').fill(process.env.E2E_USERNAME!)
@@ -86,7 +106,11 @@ test('a member adds a passkey, signs out and signs back in with it', async ({
     await expect(page.getByText('Sign in to Sortarr')).toBeVisible()
 
     // No email or password: the passkey alone signs the member back in.
-    await authenticator.present(true)
+    // Presence stays off until the button's own request has replaced the
+    // page's passkey autofill. With presence on, the authenticator answers the
+    // autofill at once, and the page could sign in and leave before the click
+    // landed, which then waited out the test's timeout (about 1 run in 12
+    // after the email tests).
     await page.getByRole('button', { name: 'Continue with Passkey' }).click()
     await expect(page).toHaveURL(/\/$/)
     await expect(
@@ -106,7 +130,18 @@ test('a member adds a passkey, signs out and signs back in with it', async ({
     await confirm.getByRole('button', { name: 'Delete passkey' }).click()
     await expect(confirm).toHaveCount(0)
     await expect(page.getByText('No passkeys')).toBeVisible()
+    passed = true
   } finally {
-    await context.close()
+    // If a step failed, the member's passkey is still there. Remove it, so
+    // the next project's run starts from "No passkeys". Neither this nor a
+    // close error after a timeout may hide the step that failed.
+    await withDatabase(
+      (sql) => sql`DELETE FROM auth_passkey WHERE name = ${name}
+        AND user_id IN (SELECT id FROM auth_user
+          WHERE email = ${process.env.E2E_USERNAME!})`
+    ).catch((error) => console.error('Could not remove the passkey:', error))
+    await context.close().catch((error) => {
+      if (passed) throw error
+    })
   }
 })
