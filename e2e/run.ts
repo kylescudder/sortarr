@@ -228,7 +228,7 @@ function* filesWithin(dir: string): Generator<[string, Buffer]> {
   }
 }
 
-let exitCode = 1
+let exitCode: number
 try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })

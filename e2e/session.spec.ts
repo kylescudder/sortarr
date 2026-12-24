@@ -19,7 +19,7 @@ test('a member stays signed in across tabs and reloads, and signing out ends the
         info.project.name === 'mobile' ? '192.0.2.52' : '192.0.2.51'
     }
   })
-  let signedOutToken: Awaited<ReturnType<typeof sessionCookies>> = []
+  let signedOutToken: Awaited<ReturnType<typeof sessionCookies>>
   try {
     const page = await context.newPage()
     await page.goto('/auth/sign-in?redirectTo=%2F')
